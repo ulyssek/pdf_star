@@ -44,6 +44,11 @@
   display: none !important;
 }
 
+#pdfstarScrollToggle::before {
+  -webkit-mask-image: var(--secondaryToolbarButton-scrollHorizontal-icon);
+  mask-image: var(--secondaryToolbarButton-scrollHorizontal-icon);
+}
+
 #pdfstarToast {
   position: fixed;
   left: 50%;

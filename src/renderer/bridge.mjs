@@ -198,6 +198,48 @@ window.addEventListener("drop", (e) => {
   for (const f of files) api.openPath(api.pathForFile(f));
 }, true);
 
+// ---------- scroll mode ----------
+
+const SCROLL_MODES = { vertical: 0, horizontal: 1, wrapped: 2, page: 3 };
+
+const scrollToggle = (() => {
+  const button = document.createElement("button");
+  button.id = "pdfstarScrollToggle";
+  button.className = "toolbarButton";
+  button.type = "button";
+  button.title = "Défilement horizontal (⇧⌘H)";
+  button.innerHTML = "<span>Défilement horizontal</span>";
+  button.addEventListener("click", () => setScrollMode(isHorizontal() ? "vertical" : "horizontal"));
+  document.getElementById("secondaryToolbarToggle")?.before(button);
+  return button;
+})();
+
+const isHorizontal = () => app.pdfViewer.scrollMode === SCROLL_MODES.horizontal;
+
+function setScrollMode(mode) {
+  const value = SCROLL_MODES[mode];
+  if (value === undefined) throw new Error(`Unknown scroll mode: ${mode}`);
+  app.eventBus.dispatch("switchscrollmode", { source: window, mode: value });
+  return { scroll_mode: mode };
+}
+
+// Remember the choice, and reapply it when PDF Star reloads the document after an edit.
+app.eventBus.on("scrollmodechanged", ({ mode }) => {
+  scrollToggle.classList.toggle("toggled", mode === SCROLL_MODES.horizontal);
+  window.PDFViewerApplicationOptions.set("scrollModeOnLoad", mode);
+  try { localStorage.setItem("pdfstar.scrollMode", String(mode)); } catch {}
+});
+
+// A mouse wheel only scrolls vertically: in horizontal mode, turn it sideways
+// when the pages fit the window height (otherwise vertical scrolling is needed).
+app.appConfig.viewerContainer.addEventListener("wheel", (e) => {
+  const c = app.appConfig.viewerContainer;
+  if (!isHorizontal() || e.ctrlKey || e.metaKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+  if (c.scrollHeight > c.clientHeight + 1) return;
+  e.preventDefault();
+  c.scrollLeft += e.deltaY;
+}, { passive: false });
+
 // ---------- text & geometry ----------
 
 const measureCtx = document.createElement("canvas").getContext("2d");
@@ -568,6 +610,9 @@ const handlers = {
     else app.pdfViewer.currentScaleValue = typeof zoom === "number" ? String(zoom) : zoom;
     return { zoom: app.pdfViewer.currentScaleValue };
   },
+
+  set_scroll_mode({ mode }) { return setScrollMode(mode); },
+  toggle_scroll_mode() { return setScrollMode(isHorizontal() ? "vertical" : "horizontal"); },
 
   toggle_sidebar() { app.viewsManager?.toggle(); },
   open_find() { app.findBar?.open(); },

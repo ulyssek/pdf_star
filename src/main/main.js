@@ -11,6 +11,10 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 app.setName("PDF Star");
 registerSchemePrivileges();
+// MCP calls usually arrive while the window is hidden behind another app;
+// without these, macOS occlusion stops animation frames and pdf.js stalls.
+app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
+app.commandLine.appendSwitch("disable-renderer-backgrounding");
 
 const isPrimary = app.requestSingleInstanceLock();
 if (!isPrimary) app.quit();
@@ -343,6 +347,7 @@ function buildMenu() {
         { label: "Taille réelle", ...shown("CmdOrCtrl+0"), click: () => sendToFocused("set_zoom", { zoom: "auto" }) },
         { label: "Ajuster à la largeur", click: () => sendToFocused("set_zoom", { zoom: "page-width" }) },
         { type: "separator" },
+        { label: "Défilement horizontal / vertical", accelerator: "CmdOrCtrl+Shift+H", click: () => sendToFocused("toggle_scroll_mode") },
         { label: "Barre latérale", ...shown("F4"), click: () => sendToFocused("toggle_sidebar") },
         { role: "togglefullscreen", label: "Plein écran" },
         { type: "separator" },

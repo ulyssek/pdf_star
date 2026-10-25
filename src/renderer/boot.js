@@ -20,5 +20,10 @@ document.addEventListener("webviewerloaded", () => {
     sidebarViewOnLoad: 1, // thumbnails
     localeProperties: { lang: navigator.language || "fr-FR" },
   };
+  // Last scroll mode the user picked (vertical / horizontal…), kept across launches.
+  try {
+    const mode = localStorage.getItem("pdfstar.scrollMode");
+    if (mode !== null) set.scrollModeOnLoad = Number(mode);
+  } catch {}
   for (const [key, value] of Object.entries(set)) options.set(key, value);
 });

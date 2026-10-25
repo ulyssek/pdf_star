@@ -197,6 +197,11 @@ tool("set_zoom", "Set the viewer zoom.", {
     .describe("A scale factor (1 = 100%) or a preset"),
 });
 
+tool("set_scroll_mode", "Switch how pages scroll in the viewer (remembered for next time).", {
+  document: documentArg,
+  mode: z.enum(["vertical", "horizontal", "wrapped", "page"]),
+});
+
 // ---- annotating ----
 
 tool("highlight_text", "Highlight every occurrence of a text (or only the nth with occurrence), optionally with a comment attached to the highlight.", {
