@@ -1,0 +1,64 @@
+{
+  "name": "pdf-star",
+  "productName": "PDF Star",
+  "version": "0.1.0",
+  "description": "Lecteur/éditeur PDF léger, pilotable par MCP",
+  "type": "module",
+  "main": "src/main/main.js",
+  "bin": {
+    "pdf-star-mcp": "mcp/server.mjs"
+  },
+  "scripts": {
+    "start": "electron .",
+    "mcp": "node mcp/server.mjs",
+    "test": "node --test \"test/*.test.mjs\"",
+    "dist": "electron-builder --mac"
+  },
+  "license": "MIT",
+  "private": true,
+  "dependencies": {
+    "pdf-lib": "^1.17.1",
+    "tesseract.js": "^7.0.0"
+  },
+  "devDependencies": {
+    "electron": "^45.0.0",
+    "electron-builder": "^26.18.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "build": {
+    "appId": "com.ulyssek.pdfstar",
+    "productName": "PDF Star",
+    "files": [
+      "src/**",
+      "vendor/**",
+      "package.json",
+      "!**/*.map"
+    ],
+    "asarUnpack": [
+      "node_modules/tesseract.js/**",
+      "node_modules/tesseract.js-core/**"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        {
+          "target": "dir"
+        }
+      ],
+      "identity": null
+    },
+    "fileAssociations": [
+      {
+        "ext": "pdf",
+        "name": "PDF Document",
+        "role": "Viewer",
+        "rank": "Alternate",
+        "mimeType": "application/pdf"
+      }
+    ]
+  }
+}

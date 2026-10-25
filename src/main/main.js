@@ -1,0 +1,402 @@
+import { app, BrowserWindow, Menu, dialog, ipcMain, shell } from "electron";
+import path from "node:path";
+import fs from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { registerSchemePrivileges, registerProtocol, VIEWER_URL, fileUrlFor } from "./protocol.js";
+import { startBridgeServer } from "./bridge-server.js";
+import { applyOps, extractPages, mergeFiles } from "./pdfops.js";
+import { recognizeWords, shutdownOcr } from "./ocr.js";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+app.setName("PDF Star");
+registerSchemePrivileges();
+
+const isPrimary = app.requestSingleInstanceLock();
+if (!isPrimary) app.quit();
+
+// webContents.id -> { win, path, state, ready }
+const docs = new Map();
+let lastFocused = null;
+const pendingOpens = [];
+
+// ---------- windows ----------
+
+function createWindow() {
+  const win = new BrowserWindow({
+    width: 1100,
+    height: 900,
+    minWidth: 520,
+    minHeight: 400,
+    titleBarStyle: "hiddenInset",
+    trafficLightPosition: { x: 12, y: 14 },
+    backgroundColor: "#2a2a2e",
+    show: false,
+    webPreferences: {
+      preload: path.join(HERE, "../preload/preload.cjs"),
+      contextIsolation: true,
+      sandbox: true,
+      // MCP calls render pages while the window is in the background.
+      backgroundThrottling: false,
+    },
+  });
+  const id = win.webContents.id;
+  let markReady;
+  const entry = { win, path: null, state: {}, ready: new Promise((r) => (markReady = r)), markReady, forceClose: false };
+  docs.set(id, entry);
+
+  win.once("ready-to-show", () => win.show());
+  win.on("focus", () => (lastFocused = id));
+  win.on("close", (event) => onWindowClose(event, entry));
+  win.on("closed", () => {
+    docs.delete(id);
+    if (lastFocused === id) lastFocused = null;
+  });
+  // pdf.js blocks unload when there are changes; we already asked in "close".
+  win.webContents.on("will-prevent-unload", (event) => event.preventDefault());
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) shell.openExternal(url);
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (event, url) => {
+    if (!url.startsWith("pdfstar:")) {
+      event.preventDefault();
+      if (/^https?:/.test(url)) shell.openExternal(url);
+    }
+  });
+  if (!app.isPackaged) {
+    win.webContents.on("console-message", ({ level, message, sourceId, lineNumber }) => {
+      if (level !== "debug") console.log(`[renderer ${level}] ${message} (${sourceId}:${lineNumber})`);
+    });
+  }
+  win.loadURL(VIEWER_URL);
+  lastFocused = id;
+  return entry;
+}
+
+async function onWindowClose(event, entry) {
+  if (entry.forceClose || !entry.state.dirty) return;
+  event.preventDefault();
+  const name = entry.path ? path.basename(entry.path) : "ce document";
+  const { response } = await dialog.showMessageBox(entry.win, {
+    type: "warning",
+    message: `Enregistrer les modifications de « ${name} » ?`,
+    detail: "Sinon, elles seront perdues.",
+    buttons: ["Enregistrer", "Annuler", "Ne pas enregistrer"],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  if (response === 1) return;
+  if (response === 0) {
+    const result = await callRenderer(entry, "save", {}).catch(() => ({ canceled: true }));
+    if (result?.canceled) return;
+  }
+  entry.forceClose = true;
+  entry.win.close();
+}
+
+function entryFor(sender) {
+  return docs.get(sender.id);
+}
+
+function resolveTarget(document) {
+  if (document != null) {
+    for (const [id, e] of docs) {
+      if (id === Number(document) || (e.path && e.path === path.resolve(String(document)))) return e;
+    }
+    throw new Error(`No open document matches "${document}". Use list_documents.`);
+  }
+  const focused = BrowserWindow.getFocusedWindow();
+  const candidates = [focused && docs.get(focused.webContents.id), docs.get(lastFocused), ...docs.values()];
+  const hit = candidates.find((e) => e?.path) ?? candidates.find(Boolean);
+  if (!hit) throw new Error("No document is open. Use open_document first.");
+  return hit;
+}
+
+async function openPath(filePath, { preferred, newWindow = false } = {}) {
+  filePath = path.resolve(filePath);
+  await fs.access(filePath);
+  for (const e of docs.values()) {
+    if (e.path === filePath) {
+      e.win.show();
+      e.win.focus();
+      return e;
+    }
+  }
+  const isEmpty = (e) => e && !e.path && !e.state.loaded;
+  const entry = (!newWindow && [preferred, ...docs.values()].find(isEmpty)) || createWindow();
+  await entry.ready;
+  await callRenderer(entry, "load_url", { url: fileUrlFor(filePath), path: filePath });
+  entry.path = filePath;
+  entry.win.setRepresentedFilename(filePath);
+  app.addRecentDocument(filePath);
+  entry.win.focus();
+  return entry;
+}
+
+async function openDialog(win) {
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+    properties: ["openFile", "multiSelections"],
+    filters: [{ name: "PDF", extensions: ["pdf"] }],
+  });
+  if (canceled) return;
+  const from = win ? docs.get(win.webContents.id) : null;
+  for (const p of filePaths) await openPath(p, { preferred: from });
+}
+
+function describe(id, e) {
+  return {
+    id,
+    path: e.path,
+    title: e.state.title ?? null,
+    pages: e.state.numPages ?? 0,
+    current_page: e.state.page ?? null,
+    unsaved_changes: !!e.state.dirty,
+    focused: id === lastFocused,
+  };
+}
+
+// ---------- renderer RPC ----------
+
+let rpcSeq = 0;
+const rpcPending = new Map();
+
+function callRenderer(entry, method, params, timeoutMs = 120_000) {
+  return new Promise((resolve, reject) => {
+    const id = ++rpcSeq;
+    const timer = setTimeout(() => {
+      rpcPending.delete(id);
+      reject(new Error(`Timed out waiting for the viewer (${method})`));
+    }, timeoutMs);
+    rpcPending.set(id, { resolve, reject, timer });
+    entry.win.webContents.send("rpc", { id, method, params });
+  });
+}
+
+ipcMain.on("rpc-result", (_e, { id, result, error }) => {
+  const p = rpcPending.get(id);
+  if (!p) return;
+  rpcPending.delete(id);
+  clearTimeout(p.timer);
+  error ? p.reject(new Error(error)) : p.resolve(result);
+});
+
+ipcMain.on("renderer-ready", (e) => {
+  const entry = entryFor(e.sender);
+  if (!entry) return;
+  entry.markReady();
+  // The page reloaded (crash, devtools reload): bring its document back.
+  if (entry.path) {
+    entry.state = {};
+    callRenderer(entry, "load_url", { url: fileUrlFor(entry.path), path: entry.path }).catch(console.error);
+  }
+});
+
+ipcMain.on("doc-state", (e, state) => {
+  const entry = entryFor(e.sender);
+  if (!entry) return;
+  entry.state = { ...entry.state, ...state };
+  entry.win.setDocumentEdited(!!entry.state.dirty);
+});
+
+// ---------- file services for the renderer ----------
+
+async function writeAtomic(target, bytes) {
+  const tmp = `${target}.pdfstar-${process.pid}.tmp`;
+  await fs.writeFile(tmp, Buffer.from(bytes));
+  await fs.rename(tmp, target);
+}
+
+async function askSavePath(win, defaultPath) {
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    defaultPath,
+    filters: [{ name: "PDF", extensions: ["pdf"] }],
+  });
+  return canceled ? null : filePath;
+}
+
+ipcMain.handle("save", async (e, { bytes, saveAs, filename }) => {
+  const entry = entryFor(e.sender);
+  let target = entry.path;
+  if (saveAs || !target) {
+    const fallback = path.join(app.getPath("documents"), filename || "document.pdf");
+    target = await askSavePath(entry.win, entry.path ?? fallback);
+    if (!target) return { canceled: true };
+  }
+  await writeAtomic(target, bytes);
+  entry.path = target;
+  entry.win.setRepresentedFilename(target);
+  app.addRecentDocument(target);
+  return { path: target, url: fileUrlFor(target) };
+});
+
+ipcMain.handle("apply-ops", (_e, { bytes, ops }) => applyOps(bytes, ops));
+
+ipcMain.handle("extract", async (e, { bytes, pages, output }) => {
+  const entry = entryFor(e.sender);
+  const base = entry.path ? path.basename(entry.path, ".pdf") : "document";
+  const suggested = path.join(entry.path ? path.dirname(entry.path) : app.getPath("documents"), `${base} (pages).pdf`);
+  const target = output ? path.resolve(output) : await askSavePath(entry.win, suggested);
+  if (!target) return { canceled: true };
+  await writeAtomic(target, await extractPages(bytes, pages));
+  return { path: target };
+});
+
+ipcMain.handle("ocr", (_e, { png, langs }) => recognizeWords(Buffer.from(png, "base64"), { langs, cacheDir: app.getPath("userData") }));
+
+ipcMain.handle("open-path", (e, { path: p }) => openPath(p, { preferred: entryFor(e.sender) }).then(() => true));
+
+ipcMain.handle("open-dialog", (e) => openDialog(BrowserWindow.fromWebContents(e.sender)));
+
+ipcMain.handle("doc-path", (e) => entryFor(e.sender)?.path ?? null);
+
+// ---------- MCP bridge dispatch ----------
+
+const APP_METHODS = {
+  list_documents() {
+    return [...docs].map(([id, e]) => describe(id, e));
+  },
+  async open_document({ path: p, new_window }) {
+    const entry = await openPath(p, { newWindow: !!new_window });
+    const id = entry.win.webContents.id;
+    return describe(id, docs.get(id));
+  },
+  async merge_files({ paths, output, open = true }) {
+    if (!Array.isArray(paths) || paths.length < 2) throw new Error("Give at least two PDF paths");
+    const target = path.resolve(output);
+    await writeAtomic(target, await mergeFiles(paths.map((p) => path.resolve(p))));
+    if (open) await openPath(target);
+    return { path: target };
+  },
+  async close_document({ document, discard_changes = false }) {
+    const entry = resolveTarget(document);
+    if (entry.state.dirty && !discard_changes) {
+      throw new Error("Document has unsaved changes: call save first, or pass discard_changes: true");
+    }
+    entry.forceClose = true;
+    entry.win.close();
+    return { closed: true };
+  },
+};
+
+async function dispatch(method, params) {
+  if (APP_METHODS[method]) return APP_METHODS[method](params);
+  const { document, ...rest } = params;
+  const entry = resolveTarget(document);
+  await entry.ready;
+  // Development only: evaluate code in the viewer (never exposed when packaged).
+  if (method === "__eval" && !app.isPackaged) return entry.win.webContents.executeJavaScript(rest.code);
+  return callRenderer(entry, method, rest);
+}
+
+// ---------- menu ----------
+
+function sendToFocused(method, params = {}) {
+  const win = BrowserWindow.getFocusedWindow();
+  const entry = win && docs.get(win.webContents.id);
+  if (entry) callRenderer(entry, method, params).catch((err) => dialog.showErrorBox("PDF Star", err.message));
+}
+
+function buildMenu() {
+  // Accelerators pdf.js already handles in-page are shown but not registered,
+  // so the key reaches the viewer (its undo stack, save hook, print, zoom).
+  const shown = (accelerator) => ({ accelerator, registerAccelerator: false });
+  const template = [
+    { role: "appMenu" },
+    {
+      label: "Fichier",
+      submenu: [
+        { label: "Nouvelle fenêtre", accelerator: "CmdOrCtrl+N", click: () => createWindow() },
+        { label: "Ouvrir…", ...shown("CmdOrCtrl+O"), click: (_m, win) => openDialog(win) },
+        { role: "recentDocuments", submenu: [{ role: "clearRecentDocuments" }] },
+        { type: "separator" },
+        { label: "Enregistrer", ...shown("CmdOrCtrl+S"), click: () => sendToFocused("save") },
+        { label: "Enregistrer sous…", accelerator: "CmdOrCtrl+Shift+S", click: () => sendToFocused("save", { save_as: true }) },
+        { label: "Extraire des pages…", click: () => sendToFocused("prompt_extract") },
+        { label: "Fusionner des PDF…", click: () => mergeDialog() },
+        { type: "separator" },
+        { label: "Reconnaître le texte (OCR)", click: () => sendToFocused("ocr", { interactive: true }) },
+        { type: "separator" },
+        { label: "Imprimer…", ...shown("CmdOrCtrl+P"), click: () => sendToFocused("print") },
+        { role: "close", label: "Fermer" },
+      ],
+    },
+    {
+      label: "Édition",
+      submenu: [
+        { label: "Annuler", ...shown("CmdOrCtrl+Z"), click: () => sendToFocused("undo") },
+        { label: "Rétablir", ...shown("CmdOrCtrl+Shift+Z"), click: () => sendToFocused("redo") },
+        { type: "separator" },
+        { role: "cut", label: "Couper" },
+        { role: "copy", label: "Copier" },
+        { role: "paste", label: "Coller" },
+        { role: "selectAll", label: "Tout sélectionner" },
+        { type: "separator" },
+        { label: "Rechercher…", ...shown("CmdOrCtrl+F"), click: () => sendToFocused("open_find") },
+      ],
+    },
+    {
+      label: "Présentation",
+      submenu: [
+        { label: "Zoom avant", ...shown("CmdOrCtrl+Plus"), click: () => sendToFocused("set_zoom", { zoom: "in" }) },
+        { label: "Zoom arrière", ...shown("CmdOrCtrl+-"), click: () => sendToFocused("set_zoom", { zoom: "out" }) },
+        { label: "Taille réelle", ...shown("CmdOrCtrl+0"), click: () => sendToFocused("set_zoom", { zoom: "auto" }) },
+        { label: "Ajuster à la largeur", click: () => sendToFocused("set_zoom", { zoom: "page-width" }) },
+        { type: "separator" },
+        { label: "Barre latérale", ...shown("F4"), click: () => sendToFocused("toggle_sidebar") },
+        { role: "togglefullscreen", label: "Plein écran" },
+        { type: "separator" },
+        { role: "toggleDevTools" },
+      ],
+    },
+    { role: "windowMenu" },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+async function mergeDialog() {
+  const win = BrowserWindow.getFocusedWindow();
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+    message: "Choisis les PDF à fusionner (dans l'ordre)",
+    properties: ["openFile", "multiSelections"],
+    filters: [{ name: "PDF", extensions: ["pdf"] }],
+  });
+  if (canceled || filePaths.length < 2) return;
+  const target = await askSavePath(win, path.join(path.dirname(filePaths[0]), "fusion.pdf"));
+  if (target) await APP_METHODS.merge_files({ paths: filePaths, output: target });
+}
+
+// ---------- lifecycle ----------
+
+const pdfArgs = (argv) => argv.filter((a) => /\.pdf$/i.test(a) && !a.startsWith("-"));
+
+app.on("open-file", (event, p) => {
+  event.preventDefault();
+  app.isReady() ? openPath(p).catch(console.error) : pendingOpens.push(p);
+});
+
+app.on("second-instance", (_e, argv, cwd) => {
+  for (const p of pdfArgs(argv.slice(1))) openPath(path.resolve(cwd, p)).catch(console.error);
+});
+
+app.whenReady().then(async () => {
+  if (!isPrimary) return;
+  registerProtocol();
+  buildMenu();
+  const stopBridge = startBridgeServer(dispatch);
+  app.on("will-quit", () => {
+    stopBridge();
+    shutdownOcr();
+  });
+  const initial = [...pendingOpens, ...pdfArgs(process.argv.slice(app.isPackaged ? 1 : 2))];
+  if (initial.length) for (const p of initial) await openPath(p).catch(console.error);
+  else createWindow();
+});
+
+app.on("activate", () => {
+  if (docs.size === 0) createWindow();
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") app.quit();
+});

@@ -1,0 +1,24 @@
+// Narrow, explicit API exposed to the viewer page as `window.pdfstar`.
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
+
+contextBridge.exposeInMainWorld("pdfstar", {
+  onRpc(handler) {
+    ipcRenderer.on("rpc", async (_e, { id, method, params }) => {
+      try {
+        ipcRenderer.send("rpc-result", { id, result: await handler(method, params) });
+      } catch (err) {
+        ipcRenderer.send("rpc-result", { id, error: err?.message ?? String(err) });
+      }
+    });
+  },
+  ready: () => ipcRenderer.send("renderer-ready"),
+  reportState: (state) => ipcRenderer.send("doc-state", state),
+  save: (bytes, opts) => ipcRenderer.invoke("save", { bytes, ...opts }),
+  applyOps: (bytes, ops) => ipcRenderer.invoke("apply-ops", { bytes, ops }),
+  extract: (bytes, pages, output) => ipcRenderer.invoke("extract", { bytes, pages, output }),
+  ocr: (png, langs) => ipcRenderer.invoke("ocr", { png, langs }),
+  openPath: (path) => ipcRenderer.invoke("open-path", { path }),
+  openDialog: () => ipcRenderer.invoke("open-dialog"),
+  docPath: () => ipcRenderer.invoke("doc-path"),
+  pathForFile: (file) => webUtils.getPathForFile(file),
+});

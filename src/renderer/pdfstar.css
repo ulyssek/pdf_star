@@ -1,0 +1,120 @@
+/* PDF Star additions on top of the pdf.js viewer theme. */
+
+:root {
+  --pdfstar-accent: #7c5cff;
+  --pdfstar-toast-bg: rgba(28, 27, 34, 0.92);
+  --pdfstar-toast-fg: #f4f2ff;
+  --pdfstar-dialog-bg: #ffffff;
+  --pdfstar-dialog-fg: #1c1b22;
+  --pdfstar-border: rgba(0, 0, 0, 0.12);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --pdfstar-dialog-bg: #2b2a33;
+    --pdfstar-dialog-fg: #fbfbfe;
+    --pdfstar-border: rgba(255, 255, 255, 0.14);
+  }
+}
+
+/* Room for the macOS traffic lights (hiddenInset title bar), and drag the window by the toolbar. */
+#toolbarContainer {
+  -webkit-app-region: drag;
+}
+#toolbarContainer button,
+#toolbarContainer input,
+#toolbarContainer select,
+#toolbarContainer a,
+#toolbarContainer [role="button"],
+#toolbarContainer .dropdownToolbarButton,
+#toolbarContainer #toolbarViewerMiddle *,
+#toolbarContainer #toolbarViewerRight * {
+  -webkit-app-region: no-drag;
+}
+#toolbarViewerLeft {
+  padding-inline-start: 72px;
+}
+:fullscreen #toolbarViewerLeft {
+  padding-inline-start: 0;
+}
+
+/* We save through the main process; the bookmark link is meaningless locally. */
+#viewBookmark,
+#viewBookmarkSeparator {
+  display: none !important;
+}
+
+#pdfstarToast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translate(-50%, 12px);
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 9px 16px;
+  border-radius: 10px;
+  background: var(--pdfstar-toast-bg);
+  color: var(--pdfstar-toast-fg);
+  font: 500 13px/1.4 -apple-system, BlinkMacSystemFont, sans-serif;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  z-index: 100000;
+}
+#pdfstarToast.visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+#pdfstarPrompt {
+  border: 1px solid var(--pdfstar-border);
+  border-radius: 12px;
+  padding: 18px 20px 14px;
+  min-width: 320px;
+  background: var(--pdfstar-dialog-bg);
+  color: var(--pdfstar-dialog-fg);
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, sans-serif;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.3);
+}
+#pdfstarPrompt::backdrop {
+  background: rgba(0, 0, 0, 0.25);
+}
+#pdfstarPrompt label {
+  display: block;
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+#pdfstarPrompt input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  border: 1px solid var(--pdfstar-border);
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+#pdfstarPrompt input:focus {
+  outline: 2px solid var(--pdfstar-accent);
+  outline-offset: -1px;
+}
+#pdfstarPrompt menu {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 14px 0 0;
+  padding: 0;
+}
+#pdfstarPrompt button {
+  padding: 5px 14px;
+  border: 1px solid var(--pdfstar-border);
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+#pdfstarPrompt button.primary {
+  border-color: var(--pdfstar-accent);
+  background: var(--pdfstar-accent);
+  color: #fff;
+}
