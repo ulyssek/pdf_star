@@ -17,6 +17,7 @@
   "license": "MIT",
   "private": true,
   "dependencies": {
+    "@embedpdf/pdfium": "2.15.1",
     "pdf-lib": "^1.17.1",
     "tesseract.js": "^7.0.0"
   },

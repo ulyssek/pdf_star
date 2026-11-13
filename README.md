@@ -9,6 +9,7 @@ Lecteur et éditeur PDF léger pour macOS, pensé pour remplacer Adobe Acrobat a
 - **Signature** : l'éditeur de signature de pdf.js (dessinée, tapée ou importée), activé par défaut ici.
 - **Pages** : réorganiser, supprimer, extraire depuis le panneau des vignettes ; *Fichier › Extraire des pages…* et *Fichier › Fusionner des PDF…*.
 - **Formulaires** : remplissage direct dans la page.
+- **Caviardage** : *Édition › Caviarder la sélection* retire vraiment le texte sélectionné du fichier (pas un cache posé dessus) ; voir plus bas.
 - **OCR** : *Fichier › Reconnaître le texte (OCR)* ajoute une couche de texte invisible et cherchable aux pages scannées (tesseract.js, anglais + français ; les données de langue sont téléchargées au premier usage puis mises en cache).
 - **Enregistrer** : Cmd+S écrit le fichier d'origine, Cmd+Shift+S « Enregistrer sous ». La fermeture d'une fenêtre modifiée demande confirmation.
 
@@ -32,11 +33,25 @@ claude mcp add pdf-star -s user -- node /chemin/vers/pdf_star/mcp/server.mjs
 
 Le serveur MCP (`mcp/server.mjs`, stdio) relaie chaque appel vers l'appli en cours d'exécution ; si elle est fermée, il la lance (l'app installée dans `/Applications` si elle existe, sinon la version de développement du dépôt).
 
-**Outils** (32) — lecture : `list_documents`, `get_view_state`, `get_selection`, `read_text`, `search`, `get_outline`, `list_annotations`, `get_form_fields`, `render_page` (renvoie une image de la page, éventuellement zoomée sur une zone) ; navigation : `go_to_page`, `set_zoom` ; annotation : `highlight_text`, `highlight_selection`, `highlight_area`, `add_note`, `add_text`, `add_image`, `delete_annotation`, `fill_form` ; pages : `rotate_pages`, `delete_pages`, `move_pages`, `reorder_pages`, `insert_pdf`, `insert_blank_page`, `extract_pages`, `merge_files` ; divers : `ocr`, `undo_last_edit`, `open_document`, `close_document`, `save`.
+**Outils** (35) — lecture : `list_documents`, `get_view_state`, `get_selection`, `read_text`, `search`, `get_outline`, `list_annotations`, `get_form_fields`, `render_page` (renvoie une image de la page, éventuellement zoomée sur une zone) ; navigation : `go_to_page`, `set_zoom` ; annotation : `highlight_text`, `highlight_selection`, `highlight_area`, `add_note`, `add_text`, `add_image`, `delete_annotation`, `fill_form` ; caviardage : `redact_text`, `redact_area`, `redact_selection` ; pages : `rotate_pages`, `delete_pages`, `move_pages`, `reorder_pages`, `insert_pdf`, `insert_blank_page`, `extract_pages`, `merge_files` ; divers : `ocr`, `undo_last_edit`, `open_document`, `close_document`, `save`.
 
 **Coordonnées** : en « points de vue » — la page telle qu'affichée à 100 % (rotation comprise), origine en haut à gauche, y vers le bas, 1 unité = 1 point PDF. Une image `render_page` à l'échelle *s* a donc pixel = point × *s*.
 
 **Les modifications ne touchent pas le disque** tant que `save` n'est pas appelé (ou Cmd+S) : elles marquent le document comme modifié, comme une édition à la main.
+
+## Caviardage
+
+`redact_text` {query, pages?, matches?, fill?}, `redact_area` {page, x, y, width, height, fill?} et `redact_selection` {fill?} **retirent le contenu de la page** au lieu de le recouvrir : une fois enregistré, le texte caviardé n'est plus ni visible, ni cherchable, ni copiable, et il n'est plus nulle part dans le fichier. `matches` numérote les occurrences comme `search` (mêmes `query` et `pages`) ; `fill` vaut `white` (défaut), `black`, `none` ou une couleur hexadécimale. Comme les autres éditions, c'est annulable par `undo_last_edit` tant que le document n'est pas enregistré.
+
+Ce qui est retiré sous la zone :
+- **texte** : chaque glyphe que la zone touche, y compris dans les XObjects de formulaire (en-têtes partagés : seule la page visée change). Pour `redact_text` et `redact_selection`, la zone est d'abord recalée sur les glyphes exacts, si bien que les caractères voisins restent, même en italique ou crénés ;
+- **images** : les pixels dans la zone sont effacés (blanc) ; une image partagée avec d'autres pages est d'abord dupliquée, les autres pages gardent la leur ;
+- **dessins vectoriels** : ceux entièrement dans la zone (un tracé qui en dépasse reste entier) ;
+- **annotations** qui chevauchent la zone (surlignage, note, texte libre…) et leurs pop-ups, ainsi que la vignette de la page. Les champs de formulaire restent (les supprimer casserait le formulaire) : ils sont signalés dans `form_fields_not_redacted`.
+
+Le fichier est réécrit en entier (pas de mise à jour incrémentale) et les objets devenus orphelins sont supprimés : les révisions antérieures ne survivent pas.
+
+Moteur : [PDFium](https://pdfium.googlesource.com/pdfium/) (le moteur PDF de Chrome) compilé en WebAssembly par [@embedpdf/pdfium](https://www.npmjs.com/package/@embedpdf/pdfium) (MIT, version épinglée), sans dépendance native. pdf-lib sait réécrire une page mais pas dire quel glyphe d'une chaîne est où ; PDFium, si.
 
 ## Architecture
 
@@ -44,7 +59,8 @@ Le serveur MCP (`mcp/server.mjs`, stdio) relaie chaque appel vers l'appli en cou
 src/main/main.js           fenêtres, menus, fermeture, aiguillage des appels MCP vers la bonne fenêtre
 src/main/protocol.js       protocole pdfstar:// : sert le viewer, nos fichiers et les PDF locaux depuis une seule origine
 src/main/bridge-server.js  serveur JSON-RPC sur 127.0.0.1, jeton dans ~/.pdf_star/bridge.json (mode 600)
-src/main/pdfops.js         éditions avec pdf-lib (pages, annotations avec apparence, formulaires, couche OCR)
+src/main/pdfops.js         éditions avec pdf-lib (pages, annotations avec apparence, formulaires, couche OCR, finitions du caviardage)
+src/main/redact.js         caviardage avec PDFium (WebAssembly) : recalage sur les glyphes, retrait du contenu
 src/main/ocr.js            tesseract.js
 src/preload/preload.cjs    API minimale exposée à la page (window.pdfstar)
 src/renderer/boot.js       active les fonctions expérimentales de pdf.js avant son démarrage
@@ -69,3 +85,4 @@ node scripts/mcp-smoke.mjs fichier.pdf     # bout en bout : client MCP → serve
 - Le texte ajouté (`add_text`, couche OCR) utilise Helvetica standard : accents français OK, mais pas les symboles hors latin étendu (remplacés par « ? »).
 - Le surlignage par `highlight_text` mesure les caractères avec les polices du PDF chargées par pdf.js : très précis sur les pages déjà affichées, approximatif d'environ 1 point ailleurs.
 - La qualité de l'OCR dépend de la résolution du scan (300 dpi recommandé).
+- Caviardage : seul le contenu des pages est traité. Un texte repris ailleurs (métadonnées, signets, texte alternatif d'un PDF balisé, valeur d'un champ de formulaire) reste où il est. Sur une page scannée, c'est l'image qu'il faut caviarder (`redact_area`), la couche OCR seule ne suffit pas. Si une même image apparaît deux fois sur une page, les deux placements perdent les pixels effacés.

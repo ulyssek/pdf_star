@@ -337,6 +337,8 @@ function buildMenu() {
         { role: "selectAll", label: "Tout sélectionner" },
         { type: "separator" },
         { label: "Rechercher…", ...shown("CmdOrCtrl+F"), click: () => sendToFocused("open_find") },
+        { type: "separator" },
+        { label: "Caviarder la sélection", click: () => sendToFocused("redact_selection", { interactive: true }) },
       ],
     },
     {

@@ -4,21 +4,37 @@
 import fs from "node:fs/promises";
 import {
   PDFDocument, PDFName, PDFString, PDFHexString, PDFNumber, PDFRef,
-  StandardFonts, degrees,
+  PDFDict, PDFArray, PDFStream, StandardFonts, degrees, rgb,
   pushGraphicsState, popGraphicsState, beginText, endText, setFontAndSize,
   setTextRenderingMode, TextRenderingMode, setTextMatrix, showText, setCharacterSqueeze,
 } from "pdf-lib";
+import { redactWithPdfium } from "./redact.js";
 
 const AUTHOR = "PDF Star";
 
 export async function applyOps(bytes, ops) {
-  const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+  let doc = await PDFDocument.load(bytes, { updateMetadata: false });
   const results = [];
-  for (const op of ops) {
-    const fn = OPS[op.op];
-    if (!fn) throw new Error(`Unknown op: ${op.op}`);
-    results.push((await fn(doc, op)) ?? null);
+  let redacted = false;
+  for (let i = 0; i < ops.length; i++) {
+    // Consecutive redactions go through PDFium together, then back to pdf-lib.
+    if (ops[i].op === "redact") {
+      let j = i;
+      while (j < ops.length && ops[j].op === "redact") j++;
+      const out = await redact(await doc.save(), ops.slice(i, j));
+      doc = out.doc;
+      results.push(...out.results);
+      redacted = true;
+      i = j - 1;
+      continue;
+    }
+    const fn = OPS[ops[i].op];
+    if (!fn) throw new Error(`Unknown op: ${ops[i].op}`);
+    results.push((await fn(doc, ops[i])) ?? null);
   }
+  // pdf-lib writes every object it parsed: after a redaction, drop the ones
+  // nothing points to any more (the old content, earlier revisions).
+  if (redacted) pruneUnreachable(doc);
   return { bytes: await doc.save(), results };
 }
 
@@ -273,6 +289,115 @@ const OPS = {
     return { words: words.length };
   },
 };
+
+// ---------- redaction ----------
+
+// ops: [{ op: "redact", page, rects: [[x1, y1, x2, y2], ...], text?, snap?, fill? }]
+// PDFium removes what lies under the rects (see redact.js); pdf-lib then
+// clears what PDFium leaves (annotations over the area, the page thumbnail)
+// and paints `fill` (a hex color; none if absent) where the content was.
+async function redact(bytes, ops) {
+  let doc = await PDFDocument.load(bytes, { updateMetadata: false });
+  for (const p of checkPages(doc, ops.map((op) => op.page))) unshareXObjects(doc, pageAt(doc, p));
+  const jobs = ops.map(({ page, rects, text, snap }) => ({ page, rects, text, snap }));
+  const out = await redactWithPdfium(await doc.save(), jobs);
+  doc = await PDFDocument.load(out.bytes, { updateMetadata: false });
+  const results = ops.map((op, k) => {
+    const page = pageAt(doc, op.page);
+    const { rects, snapped } = out.results[k];
+    const annots = removeAnnotsOver(doc, page, rects);
+    page.node.delete(PDFName.of("Thumb"));
+    if (op.fill) {
+      const [r, g, b] = hexColor(op.fill);
+      for (const [l, bottom, right, t] of rects) {
+        page.drawRectangle({ x: l, y: bottom, width: right - l, height: t - bottom, color: rgb(r, g, b) });
+      }
+    }
+    return { page: op.page, rects: rects.map((r) => r.map(n)), snapped, ...annots };
+  });
+  return { doc, results };
+}
+
+const overlaps = (a, b) => Math.min(a[2], b[2]) > Math.max(a[0], b[0]) && Math.min(a[3], b[3]) > Math.max(a[1], b[1]);
+
+// An annotation over a redacted area could still show or quote the text (a
+// highlight, a comment): it goes too, with its pop-up. Form fields stay, as
+// removing a widget breaks its field; they are reported instead.
+function removeAnnotsOver(doc, page, rects) {
+  const annots = page.node.Annots();
+  const result = { removed_annotations: 0 };
+  if (!annots) return result;
+  const gone = new Set();
+  const fields = [];
+  const dicts = annots.asArray().map((ref) => [ref, doc.context.lookupMaybe(ref, PDFDict)]);
+  for (const [ref, a] of dicts) {
+    const rect = a?.lookupMaybe(PDFName.of("Rect"), PDFArray)?.asArray().map((v) => v.asNumber());
+    if (!rect || !rects.some((r) => overlaps(r, [Math.min(rect[0], rect[2]), Math.min(rect[1], rect[3]), Math.max(rect[0], rect[2]), Math.max(rect[1], rect[3])]))) continue;
+    if (a.get(PDFName.of("Subtype")) === PDFName.of("Widget")) fields.push(a.lookupMaybe(PDFName.of("T"), PDFString, PDFHexString)?.decodeText() ?? "?");
+    else gone.add(ref);
+  }
+  for (const [ref, a] of dicts) {
+    const parent = a?.get(PDFName.of("Parent"));
+    if (a?.get(PDFName.of("Subtype")) === PDFName.of("Popup") && parent && gone.has(parent)) gone.add(ref);
+  }
+  for (let i = annots.size() - 1; i >= 0; i--) if (gone.has(annots.get(i))) annots.remove(i);
+  result.removed_annotations = gone.size;
+  if (fields.length) result.form_fields_not_redacted = fields;
+  return result;
+}
+
+// PDFium erases image pixels in the image object itself, which other pages
+// may share (a logo on every page): give the page private copies of its
+// images and forms first, so only this page loses them.
+function unshareXObjects(doc, page) {
+  const ctx = doc.context;
+  const copies = new Map();
+  const copyStream = (ref) => {
+    if (!(ref instanceof PDFRef)) return ref;
+    if (!copies.has(ref.tag)) {
+      const stream = ctx.lookup(ref);
+      if (!(stream instanceof PDFStream)) return ref;
+      const copy = stream.clone(ctx);
+      copies.set(ref.tag, ctx.register(copy));
+      const res = ctx.lookupMaybe(copy.dict.get(PDFName.of("Resources")), PDFDict);
+      if (res) copy.dict.set(PDFName.of("Resources"), copyResources(res));
+      const smask = copy.dict.get(PDFName.of("SMask"));
+      if (smask instanceof PDFRef) copy.dict.set(PDFName.of("SMask"), copyStream(smask));
+    }
+    return copies.get(ref.tag);
+  };
+  const copyResources = (res) => {
+    const out = res.clone(ctx);
+    const xobjects = ctx.lookupMaybe(res.get(PDFName.of("XObject")), PDFDict);
+    if (xobjects) {
+      const copy = xobjects.clone(ctx);
+      for (const [key, value] of copy.entries()) copy.set(key, copyStream(value));
+      out.set(PDFName.of("XObject"), copy);
+    }
+    return out;
+  };
+  const res = page.node.Resources();
+  if (res) page.node.set(PDFName.of("Resources"), copyResources(res));
+}
+
+// Deletes every object the document no longer reaches from its trailer.
+function pruneUnreachable(doc) {
+  const ctx = doc.context;
+  const seen = new Set();
+  const stack = Object.values(ctx.trailerInfo).filter(Boolean);
+  while (stack.length) {
+    const obj = stack.pop();
+    if (obj instanceof PDFRef) {
+      if (seen.has(obj.tag)) continue;
+      seen.add(obj.tag);
+      const target = ctx.lookup(obj);
+      if (target) stack.push(target);
+    } else if (obj instanceof PDFDict) stack.push(...obj.values());
+    else if (obj instanceof PDFArray) stack.push(...obj.asArray());
+    else if (obj instanceof PDFStream) stack.push(obj.dict);
+  }
+  for (const [ref] of ctx.enumerateIndirectObjects()) if (!seen.has(ref.tag)) ctx.delete(ref);
+}
 
 export async function extractPages(bytes, pages) {
   const src = await PDFDocument.load(bytes, { updateMetadata: false });

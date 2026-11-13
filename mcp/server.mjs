@@ -80,7 +80,7 @@ const server = new McpServer(
       "Start with list_documents / get_view_state to see what is open, which page they are on, and what they have selected.",
       "Coordinates are view points: the page as displayed at 100% zoom, origin top-left, y downward, 1 unit = 1 PDF point.",
       "render_page at scale s returns an image where pixel = point × s, so divide pixel positions by s to get coordinates.",
-      "Edits (highlights, notes, text, images, page operations, form filling, OCR) mark the document as unsaved; call save to write the file.",
+      "Edits (highlights, notes, text, images, redactions, page operations, form filling, OCR) mark the document as unsaved; call save to write the file.",
       "Each tool targets the focused document unless `document` (an id or a path from list_documents) is given.",
     ].join("\n"),
   },
@@ -93,11 +93,13 @@ const pagesArg = z.union([z.string(), z.array(z.number().int())])
 const colorArg = z.string().optional()
   .describe("yellow (default), green, blue, pink, red, orange, purple, or a hex color like #FFAA00");
 const box = { x: z.number(), y: z.number(), width: z.number(), height: z.number() };
+const fillArg = z.string().optional()
+  .describe('What to paint where the content was: "white" (default), "black", "none", or a hex color like #000000');
 
-function tool(name, description, shape, { readOnly = false, method = name, map } = {}) {
+function tool(name, description, shape, { readOnly = false, destructive = false, method = name, map } = {}) {
   server.registerTool(
     name,
-    { description, inputSchema: shape, annotations: { readOnlyHint: readOnly, destructiveHint: false } },
+    { description, inputSchema: shape, annotations: { readOnlyHint: readOnly, destructiveHint: destructive } },
     async (args) => {
       try {
         const result = await call(method, map ? map(args) : args);
@@ -266,6 +268,29 @@ tool("fill_form", "Fill form fields by name (from get_form_fields). Text fields 
   values: z.record(z.string(), z.union([z.string(), z.boolean(), z.array(z.string())])),
   flatten: z.boolean().optional(),
 });
+
+// ---- redaction ----
+
+tool("redact_text", "Redact a text for good: every match (or only those listed in matches) is removed from the page content, so it can no longer be seen, searched or copied, and the area is painted over. Characters next to a match are kept. Annotations over it are removed too. undo_last_edit restores it until the document is saved.", {
+  document: documentArg,
+  query: z.string(),
+  pages: pagesArg.optional(),
+  matches: z.array(z.number().int().min(1)).optional()
+    .describe("1-based indices of the matches to redact, numbered as search lists them for the same query and pages; default all"),
+  fill: fillArg,
+}, { destructive: true });
+
+tool("redact_area", "Redact a rectangle of a page (view coordinates): removes from the page content every character it touches, the image pixels inside it and the drawings entirely inside it, plus annotations over it, then paints the area over. undo_last_edit restores it until the document is saved.", {
+  document: documentArg,
+  page: z.number().int(),
+  ...box,
+  fill: fillArg,
+}, { destructive: true });
+
+tool("redact_selection", "Redact the text the user currently has selected in the viewer, as redact_text does.", {
+  document: documentArg,
+  fill: fillArg,
+}, { destructive: true });
 
 // ---- pages ----
 

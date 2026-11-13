@@ -432,6 +432,16 @@ async function renderPng(n, { scale = 1.5, region = null, maxSide = 2400 } = {})
   return { data, width: out.width, height: out.height, scale, page_size: { width: base.width, height: base.height } };
 }
 
+// What a redaction did, in view coordinates.
+async function redactionReport(results, matches = []) {
+  const out = [];
+  for (const [i, { page, rects, ...rest }] of results.entries()) {
+    const viewport = viewportOf(await doc().getPage(page));
+    out.push({ page, ...(matches[i] ? { context: matches[i].context } : {}), rects: rects.map((r) => toView(viewport, r)), ...rest });
+  }
+  return out;
+}
+
 // ---------- OCR ----------
 
 async function ocrPages(pages, { langs, force = false } = {}) {
@@ -464,6 +474,8 @@ async function ocrPages(pages, { langs, force = false } = {}) {
 
 const colorNames = { yellow: "#FFE066", green: "#8CE99A", blue: "#74C0FC", pink: "#FCC2D7", red: "#FF8787", orange: "#FFC078", purple: "#D0BFFF" };
 const color = (c) => colorNames[c] ?? c;
+// Redaction fill: white by default (the page as if never written on), or none.
+const fillColor = (f = "white") => (f === "none" ? null : ({ white: "#FFFFFF", black: "#000000" })[f] ?? color(f));
 
 function requirePage(n) {
   if (!Number.isInteger(n) || n < 1 || n > app.pagesCount) throw new Error(`Page ${n} out of range 1-${app.pagesCount}`);
@@ -684,6 +696,41 @@ const handlers = {
   async fill_form({ values, flatten = false }) {
     const [res] = await edit([{ op: "fill_form", values, flatten }], "Formulaire rempli");
     return res;
+  },
+
+  // ----- redaction -----
+  // Removes the content itself (see src/main/redact.js), not a cover on top.
+
+  async redact_text({ query, pages, matches: picks, fill }) {
+    let matches = await findMatches(query, pagesParam(pages, app.pagesCount), { limit: 1000 });
+    if (!matches.length) throw new Error(`"${query}" not found`);
+    if (picks?.length) {
+      const bad = picks.find((i) => !matches[i - 1]);
+      if (bad != null) throw new Error(`No match ${bad}: only ${matches.length} match(es) of "${query}"`);
+      matches = [...new Set(picks)].map((i) => matches[i - 1]);
+    }
+    if (matches.length > 200) throw new Error(`${matches.length} matches: narrow with pages or matches`);
+    const ops = matches.map((m) => ({ op: "redact", page: m.page, rects: m.rects, text: query, fill: fillColor(fill) }));
+    const results = await edit(ops, `Caviardé « ${query} » (${matches.length}×)`);
+    return { redacted: await redactionReport(results, matches) };
+  },
+
+  async redact_area({ page, x, y, width, height, fill }) {
+    const rect = await pdfRectFor(page, { x, y, width, height });
+    const results = await edit([{ op: "redact", page, rects: [rect], fill: fillColor(fill) }], "Zone caviardée");
+    return (await redactionReport(results))[0];
+  },
+
+  async redact_selection({ fill, interactive = false }) {
+    const parts = selectionByPage();
+    if (!parts.length) {
+      if (interactive) return toast("Sélectionne d'abord le texte à caviarder");
+      throw new Error("Nothing is selected in the viewer");
+    }
+    const ops = parts.map((p) => ({ op: "redact", page: p.page, rects: p.rects, snap: true, fill: fillColor(fill) }));
+    window.getSelection().removeAllRanges();
+    const results = await edit(ops, "Sélection caviardée");
+    return { text: parts[0].text, redacted: await redactionReport(results) };
   },
 
   // ----- pages -----
