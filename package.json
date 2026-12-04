@@ -33,6 +33,7 @@
     "files": [
       "src/**",
       "vendor/**",
+      "assets/**",
       "package.json",
       "!**/*.map"
     ],
@@ -44,6 +45,7 @@
       "output": "dist"
     },
     "mac": {
+      "icon": "assets/icon.icns",
       "category": "public.app-category.productivity",
       "target": [
         {

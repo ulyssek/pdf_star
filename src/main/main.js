@@ -8,6 +8,7 @@ import { applyOps, extractPages, mergeFiles } from "./pdfops.js";
 import { recognizeWords, shutdownOcr } from "./ocr.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+const APP_ICON = path.join(HERE, "../../assets/icon.png");
 
 app.setName("PDF Star");
 registerSchemePrivileges();
@@ -35,6 +36,7 @@ function createWindow() {
     titleBarStyle: "hiddenInset",
     trafficLightPosition: { x: 12, y: 14 },
     backgroundColor: "#2a2a2e",
+    icon: APP_ICON,
     show: false,
     webPreferences: {
       preload: path.join(HERE, "../preload/preload.cjs"),
@@ -388,6 +390,7 @@ app.on("second-instance", (_e, argv, cwd) => {
 
 app.whenReady().then(async () => {
   if (!isPrimary) return;
+  if (process.platform === "darwin") app.dock?.setIcon(APP_ICON);
   registerProtocol();
   buildMenu();
   const stopBridge = startBridgeServer(dispatch);
