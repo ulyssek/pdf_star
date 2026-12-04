@@ -223,6 +223,8 @@ const scrollToggle = (() => {
   };
   label();
   api.onLanguage(label);
+  // pdf.js picks its locale once, when the window loads: say so on a switch.
+  api.onLanguage(() => toast(tr("toast.languageLater"), 5000));
   button.addEventListener("click", () => setScrollMode(isHorizontal() ? "vertical" : "horizontal"));
   document.getElementById("secondaryToolbarToggle")?.before(button);
   return button;

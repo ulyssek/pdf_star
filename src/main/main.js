@@ -12,15 +12,19 @@ import { t as translate, LANGUAGES, DEFAULT_LANGUAGE, isLanguage } from "../rend
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP_ICON = path.join(HERE, "../../assets/icon.png");
 
+app.setName("PDF Star");
+
 // ---------- settings ----------
 
 // The interface language, chosen in View › Language and kept in
 // <userData>/settings.json. English unless the user picked another one.
 const SETTINGS_FILE = path.join(app.getPath("userData"), "settings.json");
 
+// Always a plain object: a missing, corrupt or hand-edited file (`null`, a list…) reads as no settings.
 function readSettings() {
   try {
-    return JSON.parse(fsSync.readFileSync(SETTINGS_FILE, "utf8"));
+    const value = JSON.parse(fsSync.readFileSync(SETTINGS_FILE, "utf8"));
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
   } catch {
     return {};
   }
@@ -30,20 +34,24 @@ const saved = readSettings().language;
 let language = isLanguage(saved) ? saved : DEFAULT_LANGUAGE;
 const t = (key, vars) => translate(language, key, vars);
 
+// Switches menus and open windows right away; the windows tell the user that
+// pdf.js's own toolbar follows in new windows only. If the choice cannot be
+// written, it still applies until the app quits.
 function setLanguage(lang) {
   if (!isLanguage(lang) || lang === language) return;
+  try {
+    fsSync.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
+    fsSync.writeFileSync(SETTINGS_FILE, JSON.stringify({ ...readSettings(), language: lang }, null, 2));
+  } catch (err) {
+    console.error("Could not save the language setting:", err);
+  }
   language = lang;
-  fsSync.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
-  fsSync.writeFileSync(SETTINGS_FILE, JSON.stringify({ ...readSettings(), language }, null, 2));
   buildMenu();
   for (const { win } of docs.values()) win.webContents.send("language", language);
-  // pdf.js picks its locale once, when a window loads.
-  if (docs.size) dialog.showMessageBox({ type: "info", message: t("menu.language"), detail: t("dialog.languageLater") });
 }
 
 ipcMain.on("get-language", (e) => (e.returnValue = language));
 
-app.setName("PDF Star");
 registerSchemePrivileges();
 // MCP calls usually arrive while the window is hidden behind another app;
 // without these, macOS occlusion stops animation frames and pdf.js stalls.
@@ -363,7 +371,7 @@ function buildMenu() {
       submenu: [
         { label: t("menu.newWindow"), accelerator: "CmdOrCtrl+N", click: () => createWindow() },
         { label: t("menu.open"), ...shown("CmdOrCtrl+O"), click: (_m, win) => openDialog(win) },
-        { role: "recentDocuments", submenu: [{ role: "clearRecentDocuments" }] },
+        { role: "recentDocuments", label: t("menu.openRecent"), submenu: [{ role: "clearRecentDocuments", label: t("menu.clearRecent") }] },
         { type: "separator" },
         { label: t("menu.save"), ...shown("CmdOrCtrl+S"), click: () => sendToFocused("save") },
         { label: t("menu.saveAs"), accelerator: "CmdOrCtrl+Shift+S", click: () => sendToFocused("save", { save_as: true }) },
@@ -410,7 +418,7 @@ function buildMenu() {
           })),
         },
         { type: "separator" },
-        { role: "toggleDevTools" },
+        { role: "toggleDevTools", label: t("menu.devTools") },
       ],
     },
     { role: "windowMenu" },

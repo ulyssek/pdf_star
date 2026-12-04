@@ -24,7 +24,7 @@ Lecteur et éditeur PDF léger pour macOS, pensé pour remplacer Adobe Acrobat a
 - **OCR** : *Fichier › Reconnaître le texte (OCR)* ajoute une couche de texte invisible et cherchable aux pages scannées (tesseract.js, anglais + français ; les données de langue sont téléchargées au premier usage puis mises en cache).
 - **Enregistrer** : Cmd+S écrit le fichier d'origine, Cmd+Shift+S « Enregistrer sous ». La fermeture d'une fenêtre modifiée demande confirmation.
 
-**Langues** : l'interface est en anglais par défaut, et aussi en français : *View › Language › Français* (le choix est mémorisé). Les noms de menus ci-dessous sont ceux de l'interface française.
+**Langues** : l'interface est en anglais par défaut, et aussi en français : *View › Language › Français* (le choix est mémorisé). Les noms de menus ci-dessus sont ceux de l'interface française.
 
 ## Installation
 

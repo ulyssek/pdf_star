@@ -38,6 +38,9 @@ const STRINGS = {
     "menu.sidebar": "Sidebar",
     "menu.fullScreen": "Full Screen",
     "menu.language": "Language",
+    "menu.openRecent": "Open Recent",
+    "menu.clearRecent": "Clear Menu",
+    "menu.devTools": "Toggle Developer Tools",
     // dialogs
     "dialog.thisDocument": "this document",
     "dialog.saveChanges": "Save the changes to “{name}”?",
@@ -47,7 +50,6 @@ const STRINGS = {
     "dialog.dontSave": "Don't Save",
     "dialog.chooseMerge": "Choose the PDFs to merge (in order)",
     "dialog.mergedName": "merged.pdf",
-    "dialog.languageLater": "The viewer's own toolbar switches language in windows opened from now on.",
     // viewer page
     "prompt.ok": "OK",
     "prompt.cancel": "Cancel",
@@ -58,6 +60,7 @@ const STRINGS = {
     "toast.saveFailed": "Could not save: {error}",
     "toast.extracted": "Extracted · {name}",
     "toast.undone": "Change undone",
+    "toast.languageLater": "English · the viewer toolbar follows in new windows",
     "toast.ocrPage": "OCR · page {page} ({index}/{total})…",
     "toast.ocrDone": "Text recognized on {count} page(s)",
     "toast.ocrNothing": "OCR: nothing to recognize",
@@ -109,6 +112,9 @@ const STRINGS = {
     "menu.sidebar": "Barre latérale",
     "menu.fullScreen": "Plein écran",
     "menu.language": "Langue",
+    "menu.openRecent": "Ouvrir l'élément récent",
+    "menu.clearRecent": "Effacer le menu",
+    "menu.devTools": "Outils de développement",
     "dialog.thisDocument": "ce document",
     "dialog.saveChanges": "Enregistrer les modifications de « {name} » ?",
     "dialog.saveChangesDetail": "Sinon, elles seront perdues.",
@@ -117,7 +123,6 @@ const STRINGS = {
     "dialog.dontSave": "Ne pas enregistrer",
     "dialog.chooseMerge": "Choisis les PDF à fusionner (dans l'ordre)",
     "dialog.mergedName": "fusion.pdf",
-    "dialog.languageLater": "La barre d'outils du viewer change de langue dans les fenêtres ouvertes à partir de maintenant.",
     "prompt.ok": "OK",
     "prompt.cancel": "Annuler",
     "prompt.extract": "Pages à extraire (ex. 1-3, 7) :",
@@ -127,6 +132,7 @@ const STRINGS = {
     "toast.saveFailed": "Échec de l'enregistrement : {error}",
     "toast.extracted": "Extrait · {name}",
     "toast.undone": "Modification annulée",
+    "toast.languageLater": "Français · la barre d'outils du viewer suit dans les nouvelles fenêtres",
     "toast.ocrPage": "OCR · page {page} ({index}/{total})…",
     "toast.ocrDone": "Texte reconnu sur {count} page(s)",
     "toast.ocrNothing": "OCR : rien à reconnaître",
@@ -151,7 +157,7 @@ const STRINGS = {
   },
 };
 
-export const isLanguage = (lang) => Object.hasOwn(STRINGS, lang);
+export const isLanguage = (lang) => typeof lang === "string" && Object.hasOwn(STRINGS, lang);
 
 export function t(lang, key, vars = {}) {
   const text = STRINGS[lang]?.[key] ?? STRINGS[DEFAULT_LANGUAGE][key] ?? key;
