@@ -14,10 +14,9 @@ This file is written for language models and coding agents. Part 1 is for an age
 
 ```sh
 npm install                                                   # Node.js 22.12+
-claude mcp add pdf-star -s user -- node /abs/path/to/pdf_star/mcp/server.mjs
 ```
 
-Any MCP client works: the server speaks stdio. You do not need to start the app: on the first call, if it is not running, the server launches `/Applications/PDF Star.app` (or `~/Applications/…`), otherwise the development build from the repository, and waits up to 30 s for it.
+Any MCP client works: the server speaks stdio. Register `node /abs/path/to/pdf_star/mcp/server.mjs` — as a JSON entry `{"mcpServers": {"pdf-star": {"command": "node", "args": ["/abs/path/to/pdf_star/mcp/server.mjs"]}}}` in most clients, or with `claude mcp add pdf-star -s user -- node /abs/path/to/pdf_star/mcp/server.mjs` in Claude Code. You do not need to start the app: on the first call, if it is not running, the server launches `/Applications/PDF Star.app` (or `~/Applications/…`), otherwise the development build from the repository, and waits up to 30 s for it.
 
 ### Ground rules
 

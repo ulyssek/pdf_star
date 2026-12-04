@@ -4,7 +4,13 @@
 
 **English** · [Français](README.fr.md) · [For LLMs](README_for_llms.md)
 
-A lightweight PDF reader and editor for macOS, built to replace Adobe Acrobat for everyday use — and **driven by Claude through MCP**: Claude sees what you are reading (page, selection), and highlights, annotates, redacts, reorganises and fills your PDFs right in the open window.
+A lightweight PDF reader and editor for macOS, built to replace Adobe Acrobat for everyday use — and **LLM-friendly by design**: any AI assistant that speaks [MCP](https://modelcontextprotocol.io) (Claude, Cursor, a local model in LM Studio…) can see what you are reading (page, selection), and highlight, annotate, redact, reorganise and fill your PDFs right in the open window, while you watch.
+
+**What makes it LLM-friendly:**
+- **36 MCP tools** cover reading, annotating, redaction, pages, forms and OCR, and every edit appears live in your window, so you and the model work on the same page.
+- **The model can see the page**: `render_page` returns an image, zoomable into a region, with coordinates that map straight back to tool arguments.
+- **Edits are safe to delegate**: nothing reaches the disk and every model edit can be undone until you save, and parallel calls are queued instead of colliding.
+- **Documentation written for models**: [README_for_llms.md](README_for_llms.md) gives an agent every parameter, return value, limit and pitfall, plus recipes — and a map of the code for agents that want to change it.
 
 ## What the app does
 
@@ -36,11 +42,21 @@ The app is unsigned, so macOS blocks the first launch: right-click › *Open*, o
 
 ## The MCP server
 
+PDF Star ships a standard stdio MCP server, so it works with any MCP client. Most clients take a JSON entry like this one (in Claude Desktop, Cursor, Windsurf, LM Studio…):
+
+```json
+{
+  "mcpServers": {
+    "pdf-star": { "command": "node", "args": ["/path/to/pdf_star/mcp/server.mjs"] }
+  }
+}
+```
+
+With Claude Code, one command does it:
+
 ```sh
 claude mcp add pdf-star -s user -- node /path/to/pdf_star/mcp/server.mjs
 ```
-
-For any other MCP client, register the same command: `node /path/to/pdf_star/mcp/server.mjs` (stdio transport).
 
 The MCP server relays each call to the running app; if the app is closed, it launches it (the copy installed in `/Applications` if there is one, otherwise the development version from the repository).
 

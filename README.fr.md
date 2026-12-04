@@ -4,7 +4,13 @@
 
 [English](README.md) · **Français** · [Pour les LLM](README_for_llms.md)
 
-Lecteur et éditeur PDF léger pour macOS, pensé pour remplacer Adobe Acrobat au quotidien — et **pilotable par Claude via MCP** : Claude voit ce que tu lis (page, sélection), surligne, annote, caviarde, réorganise et remplit tes PDF directement dans la fenêtre ouverte.
+Lecteur et éditeur PDF léger pour macOS, pensé pour remplacer Adobe Acrobat au quotidien — et **conçu pour les LLM** : n'importe quel assistant IA qui parle [MCP](https://modelcontextprotocol.io) (Claude, Cursor, un modèle local dans LM Studio…) voit ce que tu lis (page, sélection), surligne, annote, caviarde, réorganise et remplit tes PDF directement dans la fenêtre ouverte, sous tes yeux.
+
+**Ce qui le rend « LLM-friendly » :**
+- **36 outils MCP** couvrent la lecture, l'annotation, le caviardage, les pages, les formulaires et l'OCR, et chaque modification apparaît en direct dans ta fenêtre : toi et le modèle travaillez sur la même page.
+- **Le modèle voit la page** : `render_page` renvoie une image, zoomable sur une zone, dont les coordonnées se reportent directement dans les arguments des outils.
+- **On peut déléguer sans crainte** : rien n'est écrit sur le disque et chaque modification du modèle s'annule tant que tu n'as pas enregistré, et les appels simultanés passent en file au lieu de se télescoper.
+- **Une doc écrite pour les modèles** : [README_for_llms.md](README_for_llms.md) donne à un agent chaque paramètre, valeur renvoyée, limite et piège, avec des recettes — et une carte du code pour les agents qui veulent le modifier.
 
 ## Ce que fait l'appli
 
@@ -36,11 +42,21 @@ L'appli n'étant pas signée, macOS bloque la première ouverture : clic droit �
 
 ## Le serveur MCP
 
+PDF Star fournit un serveur MCP standard (transport stdio) : il marche avec n'importe quel client MCP. La plupart prennent une entrée JSON comme celle-ci (Claude Desktop, Cursor, Windsurf, LM Studio…) :
+
+```json
+{
+  "mcpServers": {
+    "pdf-star": { "command": "node", "args": ["/chemin/vers/pdf_star/mcp/server.mjs"] }
+  }
+}
+```
+
+Avec Claude Code, une commande suffit :
+
 ```sh
 claude mcp add pdf-star -s user -- node /chemin/vers/pdf_star/mcp/server.mjs
 ```
-
-Pour un autre client MCP, la commande à déclarer est la même : `node /chemin/vers/pdf_star/mcp/server.mjs` (transport stdio).
 
 Le serveur MCP relaie chaque appel vers l'appli en cours d'exécution ; si elle est fermée, il la lance (l'app installée dans `/Applications` si elle existe, sinon la version de développement du dépôt).
 
