@@ -18,13 +18,13 @@ A lightweight PDF reader and editor for macOS, built to replace Adobe Acrobat fo
 - **Horizontal scrolling**: toolbar button or ⇧⌘H; the choice is remembered across launches.
 - **Annotating by hand**: highlights, free text, drawing, images, comments, with undo/redo (pdf.js's native tools, top right).
 - **Signing**: pdf.js's signature editor (drawn, typed or imported), turned on by default here.
-- **Pages**: reorder, delete, extract from the thumbnail sidebar; *Fichier › Extraire des pages…* (extract pages) and *Fichier › Fusionner des PDF…* (merge PDFs).
+- **Pages**: reorder, delete, extract from the thumbnail sidebar; *File › Extract Pages…* and *File › Merge PDFs…*.
 - **Forms**: fill them in directly on the page.
-- **Redaction**: *Édition › Caviarder la sélection* (redact selection) truly removes the selected text from the file (not a box laid on top); see below.
-- **OCR**: *Fichier › Reconnaître le texte (OCR)* adds an invisible, searchable text layer to scanned pages (tesseract.js, English + French; language data is downloaded on first use, then cached).
+- **Redaction**: *Edit › Redact Selection* truly removes the selected text from the file (not a box laid on top); see below.
+- **OCR**: *File › Recognize Text (OCR)* adds an invisible, searchable text layer to scanned pages (tesseract.js, English + French; language data is downloaded on first use, then cached).
 - **Saving**: Cmd+S writes the original file, Cmd+Shift+S is "Save as". Closing a modified window asks for confirmation.
 
-The app's menus are in French; the pdf.js viewer follows the system language.
+**Languages**: the interface is in English by default, and also in French: *View › Language* (the choice is remembered).
 
 ## Installation
 
@@ -93,12 +93,13 @@ src/main/redact.js         redaction with PDFium (WebAssembly): snapping to glyp
 src/main/ocr.js            tesseract.js
 src/preload/preload.cjs    minimal API exposed to the page (window.pdfstar)
 src/renderer/boot.js       turns on pdf.js's experimental features before it starts
+src/renderer/strings.mjs   every user-facing text, in English and French (menus, dialogs, toasts)
 src/renderer/bridge.mjs    saving, "modified" state, scrolling, and the window-side handlers behind the MCP tools
 mcp/server.mjs             stdio MCP server
 vendor/pdfjs               pdf.js viewer 6.4.299 (official distribution, unmodified)
 ```
 
-**The key design choice**: edits requested through MCP go through pdf-lib (the PDF is modified, then reloaded at the same page and zoom), while edits made by hand stay pdf.js's own. The two converge on save: unsaved native annotations are folded in before every MCP edit, so nothing is lost. The trade-off: an MCP edit clears pdf.js's native undo stack; `undo_last_edit` (and *Édition › Annuler*) undoes MCP edits.
+**The key design choice**: edits requested through MCP go through pdf-lib (the PDF is modified, then reloaded at the same page and zoom), while edits made by hand stay pdf.js's own. The two converge on save: unsaved native annotations are folded in before every MCP edit, so nothing is lost. The trade-off: an MCP edit clears pdf.js's native undo stack; `undo_last_edit` (and *Edit › Undo*) undoes MCP edits.
 
 **Why a save lock**: pdf.js's `PDFViewerApplication.close()` automatically saves a modified document, and every reload goes through it; `bridge.mjs` suppresses that save during its own reloads so the file is never overwritten behind your back.
 

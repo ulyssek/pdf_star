@@ -1,14 +1,47 @@
 import { app, BrowserWindow, Menu, dialog, ipcMain, shell } from "electron";
 import path from "node:path";
 import fs from "node:fs/promises";
+import fsSync from "node:fs";
 import { fileURLToPath } from "node:url";
 import { registerSchemePrivileges, registerProtocol, VIEWER_URL, fileUrlFor } from "./protocol.js";
 import { startBridgeServer } from "./bridge-server.js";
 import { applyOps, extractPages, mergeFiles } from "./pdfops.js";
 import { recognizeWords, shutdownOcr } from "./ocr.js";
+import { t as translate, LANGUAGES, DEFAULT_LANGUAGE, isLanguage } from "../renderer/strings.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP_ICON = path.join(HERE, "../../assets/icon.png");
+
+// ---------- settings ----------
+
+// The interface language, chosen in View › Language and kept in
+// <userData>/settings.json. English unless the user picked another one.
+const SETTINGS_FILE = path.join(app.getPath("userData"), "settings.json");
+
+function readSettings() {
+  try {
+    return JSON.parse(fsSync.readFileSync(SETTINGS_FILE, "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+const saved = readSettings().language;
+let language = isLanguage(saved) ? saved : DEFAULT_LANGUAGE;
+const t = (key, vars) => translate(language, key, vars);
+
+function setLanguage(lang) {
+  if (!isLanguage(lang) || lang === language) return;
+  language = lang;
+  fsSync.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
+  fsSync.writeFileSync(SETTINGS_FILE, JSON.stringify({ ...readSettings(), language }, null, 2));
+  buildMenu();
+  for (const { win } of docs.values()) win.webContents.send("language", language);
+  // pdf.js picks its locale once, when a window loads.
+  if (docs.size) dialog.showMessageBox({ type: "info", message: t("menu.language"), detail: t("dialog.languageLater") });
+}
+
+ipcMain.on("get-language", (e) => (e.returnValue = language));
 
 app.setName("PDF Star");
 registerSchemePrivileges();
@@ -83,12 +116,12 @@ function createWindow() {
 async function onWindowClose(event, entry) {
   if (entry.forceClose || !entry.state.dirty) return;
   event.preventDefault();
-  const name = entry.path ? path.basename(entry.path) : "ce document";
+  const name = entry.path ? path.basename(entry.path) : t("dialog.thisDocument");
   const { response } = await dialog.showMessageBox(entry.win, {
     type: "warning",
-    message: `Enregistrer les modifications de « ${name} » ?`,
-    detail: "Sinon, elles seront perdues.",
-    buttons: ["Enregistrer", "Annuler", "Ne pas enregistrer"],
+    message: t("dialog.saveChanges", { name }),
+    detail: t("dialog.saveChangesDetail"),
+    buttons: [t("dialog.save"), t("dialog.cancel"), t("dialog.dontSave")],
     defaultId: 0,
     cancelId: 1,
   });
@@ -326,50 +359,56 @@ function buildMenu() {
   const template = [
     { role: "appMenu" },
     {
-      label: "Fichier",
+      label: t("menu.file"),
       submenu: [
-        { label: "Nouvelle fenêtre", accelerator: "CmdOrCtrl+N", click: () => createWindow() },
-        { label: "Ouvrir…", ...shown("CmdOrCtrl+O"), click: (_m, win) => openDialog(win) },
+        { label: t("menu.newWindow"), accelerator: "CmdOrCtrl+N", click: () => createWindow() },
+        { label: t("menu.open"), ...shown("CmdOrCtrl+O"), click: (_m, win) => openDialog(win) },
         { role: "recentDocuments", submenu: [{ role: "clearRecentDocuments" }] },
         { type: "separator" },
-        { label: "Enregistrer", ...shown("CmdOrCtrl+S"), click: () => sendToFocused("save") },
-        { label: "Enregistrer sous…", accelerator: "CmdOrCtrl+Shift+S", click: () => sendToFocused("save", { save_as: true }) },
-        { label: "Extraire des pages…", click: () => sendToFocused("prompt_extract") },
-        { label: "Fusionner des PDF…", click: () => mergeDialog() },
+        { label: t("menu.save"), ...shown("CmdOrCtrl+S"), click: () => sendToFocused("save") },
+        { label: t("menu.saveAs"), accelerator: "CmdOrCtrl+Shift+S", click: () => sendToFocused("save", { save_as: true }) },
+        { label: t("menu.extract"), click: () => sendToFocused("prompt_extract") },
+        { label: t("menu.merge"), click: () => mergeDialog() },
         { type: "separator" },
-        { label: "Reconnaître le texte (OCR)", click: () => sendToFocused("ocr", { interactive: true }) },
+        { label: t("menu.ocr"), click: () => sendToFocused("ocr", { interactive: true }) },
         { type: "separator" },
-        { label: "Imprimer…", ...shown("CmdOrCtrl+P"), click: () => sendToFocused("print") },
-        { role: "close", label: "Fermer" },
+        { label: t("menu.print"), ...shown("CmdOrCtrl+P"), click: () => sendToFocused("print") },
+        { role: "close", label: t("menu.close") },
       ],
     },
     {
-      label: "Édition",
+      label: t("menu.edit"),
       submenu: [
-        { label: "Annuler", ...shown("CmdOrCtrl+Z"), click: () => sendToFocused("undo") },
-        { label: "Rétablir", ...shown("CmdOrCtrl+Shift+Z"), click: () => sendToFocused("redo") },
+        { label: t("menu.undo"), ...shown("CmdOrCtrl+Z"), click: () => sendToFocused("undo") },
+        { label: t("menu.redo"), ...shown("CmdOrCtrl+Shift+Z"), click: () => sendToFocused("redo") },
         { type: "separator" },
-        { role: "cut", label: "Couper" },
-        { role: "copy", label: "Copier" },
-        { role: "paste", label: "Coller" },
-        { role: "selectAll", label: "Tout sélectionner" },
+        { role: "cut", label: t("menu.cut") },
+        { role: "copy", label: t("menu.copy") },
+        { role: "paste", label: t("menu.paste") },
+        { role: "selectAll", label: t("menu.selectAll") },
         { type: "separator" },
-        { label: "Rechercher…", ...shown("CmdOrCtrl+F"), click: () => sendToFocused("open_find") },
+        { label: t("menu.find"), ...shown("CmdOrCtrl+F"), click: () => sendToFocused("open_find") },
         { type: "separator" },
-        { label: "Caviarder la sélection", click: () => sendToFocused("redact_selection", { interactive: true }) },
+        { label: t("menu.redactSelection"), click: () => sendToFocused("redact_selection", { interactive: true }) },
       ],
     },
     {
-      label: "Présentation",
+      label: t("menu.view"),
       submenu: [
-        { label: "Zoom avant", ...shown("CmdOrCtrl+Plus"), click: () => sendToFocused("set_zoom", { zoom: "in" }) },
-        { label: "Zoom arrière", ...shown("CmdOrCtrl+-"), click: () => sendToFocused("set_zoom", { zoom: "out" }) },
-        { label: "Taille réelle", ...shown("CmdOrCtrl+0"), click: () => sendToFocused("set_zoom", { zoom: "auto" }) },
-        { label: "Ajuster à la largeur", click: () => sendToFocused("set_zoom", { zoom: "page-width" }) },
+        { label: t("menu.zoomIn"), ...shown("CmdOrCtrl+Plus"), click: () => sendToFocused("set_zoom", { zoom: "in" }) },
+        { label: t("menu.zoomOut"), ...shown("CmdOrCtrl+-"), click: () => sendToFocused("set_zoom", { zoom: "out" }) },
+        { label: t("menu.actualSize"), ...shown("CmdOrCtrl+0"), click: () => sendToFocused("set_zoom", { zoom: "page-actual" }) },
+        { label: t("menu.fitWidth"), click: () => sendToFocused("set_zoom", { zoom: "page-width" }) },
         { type: "separator" },
-        { label: "Défilement horizontal / vertical", accelerator: "CmdOrCtrl+Shift+H", click: () => sendToFocused("toggle_scroll_mode") },
-        { label: "Barre latérale", ...shown("F4"), click: () => sendToFocused("toggle_sidebar") },
-        { role: "togglefullscreen", label: "Plein écran" },
+        { label: t("menu.toggleScroll"), accelerator: "CmdOrCtrl+Shift+H", click: () => sendToFocused("toggle_scroll_mode") },
+        { label: t("menu.sidebar"), ...shown("F4"), click: () => sendToFocused("toggle_sidebar") },
+        { role: "togglefullscreen", label: t("menu.fullScreen") },
+        {
+          label: t("menu.language"),
+          submenu: Object.entries(LANGUAGES).map(([code, name]) => ({
+            label: name, type: "radio", checked: code === language, click: () => setLanguage(code),
+          })),
+        },
         { type: "separator" },
         { role: "toggleDevTools" },
       ],
@@ -382,12 +421,12 @@ function buildMenu() {
 async function mergeDialog() {
   const win = BrowserWindow.getFocusedWindow();
   const { canceled, filePaths } = await dialog.showOpenDialog(win, {
-    message: "Choisis les PDF à fusionner (dans l'ordre)",
+    message: t("dialog.chooseMerge"),
     properties: ["openFile", "multiSelections"],
     filters: [{ name: "PDF", extensions: ["pdf"] }],
   });
   if (canceled || filePaths.length < 2) return;
-  const target = await askSavePath(win, path.join(path.dirname(filePaths[0]), "fusion.pdf"));
+  const target = await askSavePath(win, path.join(path.dirname(filePaths[0]), t("dialog.mergedName")));
   // The save dialog has already asked before replacing an existing file.
   if (target) await APP_METHODS.merge_files({ paths: filePaths, output: target, overwrite: true }).catch((err) => dialog.showErrorBox("PDF Star", err.message));
 }

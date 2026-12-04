@@ -24,7 +24,7 @@ Lecteur et éditeur PDF léger pour macOS, pensé pour remplacer Adobe Acrobat a
 - **OCR** : *Fichier › Reconnaître le texte (OCR)* ajoute une couche de texte invisible et cherchable aux pages scannées (tesseract.js, anglais + français ; les données de langue sont téléchargées au premier usage puis mises en cache).
 - **Enregistrer** : Cmd+S écrit le fichier d'origine, Cmd+Shift+S « Enregistrer sous ». La fermeture d'une fenêtre modifiée demande confirmation.
 
-Les menus de l'appli sont en français ; le viewer pdf.js suit la langue du système.
+**Langues** : l'interface est en anglais par défaut, et aussi en français : *View › Language › Français* (le choix est mémorisé). Les noms de menus ci-dessous sont ceux de l'interface française.
 
 ## Installation
 
@@ -93,6 +93,7 @@ src/main/redact.js         caviardage avec PDFium (WebAssembly) : recalage sur l
 src/main/ocr.js            tesseract.js
 src/preload/preload.cjs    API minimale exposée à la page (window.pdfstar)
 src/renderer/boot.js       active les fonctions expérimentales de pdf.js avant son démarrage
+src/renderer/strings.mjs   tous les textes affichés, en anglais et en français (menus, dialogues, messages)
 src/renderer/bridge.mjs    sauvegarde, état « modifié », défilement, et les gestionnaires des outils MCP côté fenêtre
 mcp/server.mjs             serveur MCP stdio
 vendor/pdfjs               viewer pdf.js 6.4.299 (distribution officielle, non modifiée)
