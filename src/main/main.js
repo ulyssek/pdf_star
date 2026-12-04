@@ -213,6 +213,22 @@ async function writeAtomic(target, bytes) {
   await fs.rename(tmp, target);
 }
 
+// A file path handed in by a tool call (not picked in a dialog): an absolute
+// .pdf path that replaces nothing unless asked to, and never a document open
+// here, whose window would go on showing what the file no longer holds.
+async function outputPath(output, overwrite = false) {
+  if (typeof output !== "string" || !path.isAbsolute(output)) throw new Error("`output` must be an absolute path");
+  const target = path.resolve(output);
+  if (!/\.pdf$/i.test(target)) throw new Error("`output` must end in .pdf");
+  if ([...docs.values()].some((e) => e.path === target)) {
+    throw new Error(`${target} is open in PDF Star: choose another output file`);
+  }
+  if (!overwrite && (await fs.access(target).then(() => true, () => false))) {
+    throw new Error(`${target} already exists: pass overwrite: true to replace it`);
+  }
+  return target;
+}
+
 async function askSavePath(win, defaultPath) {
   const { canceled, filePath } = await dialog.showSaveDialog(win, {
     defaultPath,
@@ -238,11 +254,11 @@ ipcMain.handle("save", async (e, { bytes, saveAs, filename }) => {
 
 ipcMain.handle("apply-ops", (_e, { bytes, ops }) => applyOps(bytes, ops));
 
-ipcMain.handle("extract", async (e, { bytes, pages, output }) => {
+ipcMain.handle("extract", async (e, { bytes, pages, output, overwrite }) => {
   const entry = entryFor(e.sender);
   const base = entry.path ? path.basename(entry.path, ".pdf") : "document";
   const suggested = path.join(entry.path ? path.dirname(entry.path) : app.getPath("documents"), `${base} (pages).pdf`);
-  const target = output ? path.resolve(output) : await askSavePath(entry.win, suggested);
+  const target = output ? await outputPath(output, overwrite) : await askSavePath(entry.win, suggested);
   if (!target) return { canceled: true };
   await writeAtomic(target, await extractPages(bytes, pages));
   return { path: target };
@@ -267,9 +283,9 @@ const APP_METHODS = {
     const id = entry.win.webContents.id;
     return describe(id, docs.get(id));
   },
-  async merge_files({ paths, output, open = true }) {
+  async merge_files({ paths, output, open = true, overwrite = false }) {
     if (!Array.isArray(paths) || paths.length < 2) throw new Error("Give at least two PDF paths");
-    const target = path.resolve(output);
+    const target = await outputPath(output, overwrite);
     await writeAtomic(target, await mergeFiles(paths.map((p) => path.resolve(p))));
     if (open) await openPath(target);
     return { path: target };
@@ -372,7 +388,8 @@ async function mergeDialog() {
   });
   if (canceled || filePaths.length < 2) return;
   const target = await askSavePath(win, path.join(path.dirname(filePaths[0]), "fusion.pdf"));
-  if (target) await APP_METHODS.merge_files({ paths: filePaths, output: target });
+  // The save dialog has already asked before replacing an existing file.
+  if (target) await APP_METHODS.merge_files({ paths: filePaths, output: target, overwrite: true }).catch((err) => dialog.showErrorBox("PDF Star", err.message));
 }
 
 // ---------- lifecycle ----------

@@ -131,7 +131,8 @@ const OPS = {
   // `order` is the full new sequence of current page numbers, e.g. [3,1,2].
   reorder(doc, { order }) {
     const count = doc.getPageCount();
-    if (!Array.isArray(order) || order.length !== count || new Set(order).size !== count) {
+    const inRange = (p) => Number.isInteger(p) && p >= 1 && p <= count;
+    if (!Array.isArray(order) || order.length !== count || new Set(order).size !== count || !order.every(inRange)) {
       throw new Error(`\`order\` must be a permutation of 1-${count}`);
     }
     const pages = doc.getPages();

@@ -22,7 +22,7 @@ The app's menus are in French; the pdf.js viewer follows the system language.
 
 ## Installation
 
-Requirements: macOS and Node.js 20 or later. (PDF Star is an Electron app; it has only been tested on macOS.)
+Requirements: macOS and Node.js 22.12 or later. (PDF Star is an Electron app; it has only been tested on macOS.)
 
 ```sh
 npm install

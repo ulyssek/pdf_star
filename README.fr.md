@@ -22,7 +22,7 @@ Les menus de l'appli sont en français ; le viewer pdf.js suit la langue du syst
 
 ## Installation
 
-Prérequis : macOS et Node.js 20 ou plus récent. (L'appli est une application Electron ; elle n'a été testée que sur macOS.)
+Prérequis : macOS et Node.js 22.12 ou plus récent. (L'appli est une application Electron ; elle n'a été testée que sur macOS.)
 
 ```sh
 npm install

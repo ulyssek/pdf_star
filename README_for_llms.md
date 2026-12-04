@@ -13,7 +13,7 @@ This file is written for language models and coding agents. Part 1 is for an age
 ### Setup
 
 ```sh
-npm install                                                   # Node.js 20+
+npm install                                                   # Node.js 22.12+
 claude mcp add pdf-star -s user -- node /abs/path/to/pdf_star/mcp/server.mjs
 ```
 
@@ -49,7 +49,7 @@ All coordinates in and out of the tools are **view points**: the page as display
 | `open_document` | `path` (absolute), `new_window?` | Focuses it if already open; otherwise reuses an empty window or opens a new one. |
 | `close_document` | `document?`, `discard_changes?` | Fails on unsaved changes unless `discard_changes: true`. |
 | `save` | `document?`, `save_as?` | Writes the file in place (atomically). `save_as: true` opens a **dialog for the user** and waits for them; returns `{canceled: true}` if they cancel. If nothing changed: `{path, unchanged: true}`. |
-| `merge_files` | `paths` (≥ 2), `output` (absolute), `open?` (default true) | Writes the merged file immediately and opens it. |
+| `merge_files` | `paths` (≥ 2, absolute), `output` (absolute, `.pdf`), `open?` (default true), `overwrite?` | Writes the merged file immediately and opens it. Fails if `output` exists unless `overwrite: true`, and always if it is a document open in PDF Star. Marked destructive. |
 
 **Reading**
 
@@ -107,19 +107,19 @@ Before you redact: `search` first and show the user what will go, especially for
 | `reorder_pages` | `order` | A permutation of every current page number, e.g. `[3, 1, 2]`. |
 | `insert_pdf` | `path`, `pages?` (of the source), `at?` (default: end) | `at` is the 1-based position the first inserted page takes. |
 | `insert_blank_page` | `at?`, `width?`, `height?` | Sized like its neighbour by default. |
-| `extract_pages` | `pages`, `output` (absolute) | Writes a new file **immediately**, including unsaved edits; the open document is unchanged. |
+| `extract_pages` | `pages`, `output` (absolute, `.pdf`), `overwrite?` | Writes a new file **immediately**, including unsaved edits; the open document is unchanged. Fails if `output` exists unless `overwrite: true`, and always if it is a document open in PDF Star. Marked destructive. |
 
 **Other**
 
 | Tool | Arguments | Notes |
 |---|---|---|
-| `ocr` | `pages?` (default all), `langs?` (default `["eng", "fra"]`), `force?` | Adds an invisible, searchable text layer. Skips pages that already have text unless `force`. Returns `[{page, words, text}]` or `{page, skipped}`. The first run per language downloads its data (network needed). Each call must finish within 120 s: **OCR a few pages per call** on long scans. |
-| `undo_last_edit` | `document?` | Reverts the last edit made through these tools (up to 20 are kept; the history resets when a document is opened). It survives a save: undoing after a save restores the pre-edit version in the viewer, marked unsaved, while the file on disk keeps the edit until the next save. |
+| `ocr` | `pages?` (default all), `langs?` (default `["eng", "fra"]`; Tesseract codes such as `deu`, `chi_sim`), `force?` | Adds an invisible, searchable text layer. Skips pages that already have text unless `force`. Returns `[{page, words, text}]` or `{page, skipped}`. The first run per language downloads its data (network needed). Each call must finish within 120 s: **OCR a few pages per call** on long scans. |
+| `undo_last_edit` | `document?` | Reverts the last edit made through these tools (up to 20 are kept). The history resets when a document is opened **and when it is saved**, so a saved redaction cannot be brought back. |
 
 ### How edits behave (worth knowing)
 
 - Every editing tool rewrites the PDF and **reloads it at the same page and zoom**. Annotations the user drew by hand and has not saved are folded in first, so nothing is lost — but pdf.js's own undo stack (Cmd+Z for hand edits) is cleared. Cmd+Z then undoes your edits instead.
-- Edits are applied one call at a time; there is no transaction across calls. To undo several edits, call `undo_last_edit` several times.
+- Calls that change the document (edits, `undo_last_edit`, `save`, `ocr`) are queued in the window and run one after another, in arrival order, so parallel calls are safe and none is lost. Reading tools are not queued. There is no transaction across calls: to undo several edits, call `undo_last_edit` several times.
 - `highlight_text` places highlights from the fonts pdf.js has loaded: exact on pages already displayed, off by about 1 pt elsewhere. If precision matters, `go_to_page` first, or use `search` rects with `highlight_area`.
 
 ### Recipes

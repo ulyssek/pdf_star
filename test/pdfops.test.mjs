@@ -35,6 +35,9 @@ test("refuses to delete every page", async () => {
 
 test("reorder must be a permutation", async () => {
   await assert.rejects(applyOps(await fixture(3), [{ op: "reorder", order: [1, 1, 2] }]), /permutation/);
+  // Out-of-range numbers would make pdf-lib insert blank pages in place of the missing ones.
+  await assert.rejects(applyOps(await fixture(3), [{ op: "reorder", order: [0, 1, 2] }]), /permutation/);
+  await assert.rejects(applyOps(await fixture(3), [{ op: "reorder", order: [1, 2, 4] }]), /permutation/);
 });
 
 test("insert blank page in the middle", async () => {

@@ -131,10 +131,11 @@ tool("save", "Save the document to its file (or choose a new file with save_as, 
 });
 
 tool("merge_files", "Merge several PDF files, in order, into a new file and open it.", {
-  paths: z.array(z.string()).min(2),
-  output: z.string().describe("Absolute path of the merged PDF to create"),
+  paths: z.array(z.string()).min(2).describe("Absolute paths of the PDFs to merge"),
+  output: z.string().describe("Absolute path of the merged PDF to create (.pdf; not a document open in PDF Star)"),
   open: z.boolean().optional(),
-});
+  overwrite: z.boolean().optional().describe("Replace `output` if it already exists; default false (fails instead)"),
+}, { destructive: true });
 
 // ---- reading ----
 
@@ -315,7 +316,7 @@ tool("reorder_pages", "Reorder all pages: `order` lists every current page numbe
 
 tool("insert_pdf", "Insert pages from another PDF file at position `at` (default: end).", {
   document: documentArg,
-  path: z.string(),
+  path: z.string().describe("Absolute path of the PDF to insert from"),
   pages: pagesArg.optional().describe("Pages of the source file, default all"),
   at: z.number().int().optional(),
 });
@@ -330,8 +331,9 @@ tool("insert_blank_page", "Insert a blank page at position `at` (default: end), 
 tool("extract_pages", "Write selected pages to a new PDF file (with current edits).", {
   document: documentArg,
   pages: pagesArg,
-  output: z.string().describe("Absolute path of the PDF to create"),
-});
+  output: z.string().describe("Absolute path of the PDF to create (.pdf; not a document open in PDF Star)"),
+  overwrite: z.boolean().optional().describe("Replace `output` if it already exists; default false (fails instead)"),
+}, { destructive: true });
 
 tool("ocr", "Recognise text in scanned pages and add an invisible, searchable text layer. Pages that already have text are skipped unless force. Returns the recognised text.", {
   document: documentArg,

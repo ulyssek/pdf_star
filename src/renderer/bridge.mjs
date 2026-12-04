@@ -160,6 +160,9 @@ app.downloadManager.download = async (data, _url, filename) => {
     const result = await api.save(bytes, { saveAs, filename: currentName ?? filename });
     if (!result.canceled) {
       currentName = result.path.split("/").pop();
+      // Undo must not reach past a save: the history holds the bytes from
+      // before each edit, so undoing a saved redaction would bring the text back.
+      editHistory.length = 0;
       await reload({ url: result.url }, { dirty: false });
       toast(`Enregistré · ${currentName}`);
     }
@@ -792,8 +795,8 @@ const handlers = {
     return { pages: app.pagesCount };
   },
 
-  async extract_pages({ pages, output }) {
-    return api.extract(await currentBytes(), pagesParam(pages, app.pagesCount), output);
+  async extract_pages({ pages, output, overwrite }) {
+    return api.extract(await currentBytes(), pagesParam(pages, app.pagesCount), output, overwrite);
   },
 
   async prompt_extract() {
@@ -823,10 +826,25 @@ const handlers = {
   save,
 };
 
+// Calls that read the document, rewrite it and reload it run one at a time,
+// in arrival order: two edits started together would both start from the same
+// bytes, and the second reload would drop the first edit.
+const SERIAL = new Set([
+  "load_url", "save", "undo", "redo", "undo_last_edit", "ocr",
+  "highlight_text", "highlight_selection", "highlight_area", "add_note", "add_text", "add_image",
+  "delete_annotation", "fill_form", "redact_text", "redact_area", "redact_selection",
+  "rotate_pages", "delete_pages", "move_pages", "reorder_pages", "insert_pdf", "insert_blank_page",
+]);
+let queue = Promise.resolve();
+
 api.onRpc(async (method, params) => {
   const handler = handlers[method];
   if (!handler) throw new Error(`Unknown method: ${method}`);
-  return (await handler(params ?? {})) ?? { ok: true };
+  const run = async () => (await handler(params ?? {})) ?? { ok: true };
+  if (!SERIAL.has(method)) return run();
+  const result = queue.then(run, run);
+  queue = result.catch(() => {});
+  return result;
 });
 api.ready();
 reportState();

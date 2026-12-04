@@ -16,6 +16,9 @@
   },
   "license": "MIT",
   "private": true,
+  "engines": {
+    "node": ">=22.12"
+  },
   "dependencies": {
     "@embedpdf/pdfium": "2.15.1",
     "pdf-lib": "^1.17.1",

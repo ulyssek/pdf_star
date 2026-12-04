@@ -6,7 +6,14 @@ import fs from "node:fs";
 
 const workers = new Map();
 
+// tesseract.js builds both a download URL and a cache file path from each
+// language code: only accept real codes ("eng", "chi_sim"), never paths.
+const LANG_CODE = /^[a-z]{3}(_[a-z]+)*$/;
+
 async function workerFor(langs, cacheDir) {
+  if (!Array.isArray(langs) || !langs.length) throw new Error("`langs` must be a non-empty list of language codes");
+  const bad = langs.find((l) => typeof l !== "string" || !LANG_CODE.test(l));
+  if (bad !== undefined) throw new Error(`Invalid language code: ${JSON.stringify(bad)} (expected e.g. "eng", "fra", "chi_sim")`);
   const key = langs.join("+");
   if (!workers.has(key)) {
     fs.mkdirSync(cacheDir, { recursive: true });

@@ -15,7 +15,7 @@ contextBridge.exposeInMainWorld("pdfstar", {
   reportState: (state) => ipcRenderer.send("doc-state", state),
   save: (bytes, opts) => ipcRenderer.invoke("save", { bytes, ...opts }),
   applyOps: (bytes, ops) => ipcRenderer.invoke("apply-ops", { bytes, ops }),
-  extract: (bytes, pages, output) => ipcRenderer.invoke("extract", { bytes, pages, output }),
+  extract: (bytes, pages, output, overwrite) => ipcRenderer.invoke("extract", { bytes, pages, output, overwrite }),
   ocr: (png, langs) => ipcRenderer.invoke("ocr", { png, langs }),
   openPath: (path) => ipcRenderer.invoke("open-path", { path }),
   openDialog: () => ipcRenderer.invoke("open-dialog"),
