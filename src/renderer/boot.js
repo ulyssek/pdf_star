@@ -18,7 +18,8 @@ document.addEventListener("webviewerloaded", () => {
     enablePermissions: false,
     externalLinkTarget: 2, // new window -> handed to the OS browser by the main process
     sidebarViewOnLoad: 1, // thumbnails
-    localeProperties: { lang: navigator.language || "fr-FR" },
+    // The app's language (View › Language), not the system's: see strings.mjs.
+    localeProperties: { lang: { en: "en-US", fr: "fr" }[window.pdfstar?.language()] ?? "en-US" },
   };
   // Last scroll mode the user picked (vertical / horizontal…), kept across launches.
   try {

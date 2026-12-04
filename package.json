@@ -2,7 +2,7 @@
   "name": "pdf-star",
   "productName": "PDF Star",
   "version": "0.1.0",
-  "description": "Lecteur/éditeur PDF léger, pilotable par MCP",
+  "description": "LLM-friendly PDF reader and editor for macOS, driven through MCP",
   "type": "module",
   "main": "src/main/main.js",
   "bin": {

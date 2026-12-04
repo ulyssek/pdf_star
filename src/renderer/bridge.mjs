@@ -5,10 +5,13 @@
 // at 100% zoom (rotation applied), origin top-left, y pointing down, 1 unit =
 // 1 PDF point. render_page at scale s yields an image where pixel = point * s.
 
+import { t } from "./strings.mjs";
+
 const app = window.PDFViewerApplication;
 const api = window.pdfstar;
 await app.initializedPromise;
 const { AnnotationMode } = globalThis.pdfjsLib;
+const tr = (key, vars) => t(api.language(), key, vars);
 
 let currentName = null;
 let suppressSave = false;
@@ -36,7 +39,9 @@ function askText(message, value = "") {
     const dlg = document.createElement("dialog");
     dlg.id = "pdfstarPrompt";
     dlg.innerHTML = `<form method="dialog"><label></label><input type="text"><menu>
-      <button value="cancel" type="button">Annuler</button><button value="ok" class="primary">OK</button></menu></form>`;
+      <button value="cancel" type="button"></button><button value="ok" class="primary"></button></menu></form>`;
+    dlg.querySelector('button[value="cancel"]').textContent = tr("prompt.cancel");
+    dlg.querySelector('button[value="ok"]').textContent = tr("prompt.ok");
     dlg.querySelector("label").textContent = message;
     const input = dlg.querySelector("input");
     input.value = value;
@@ -164,11 +169,11 @@ app.downloadManager.download = async (data, _url, filename) => {
       // before each edit, so undoing a saved redaction would bring the text back.
       editHistory.length = 0;
       await reload({ url: result.url }, { dirty: false });
-      toast(`Enregistré · ${currentName}`);
+      toast(tr("toast.saved", { name: currentName }));
     }
     waiter?.resolve(result);
   } catch (err) {
-    toast(`Échec de l'enregistrement : ${err.message}`, 6000);
+    toast(tr("toast.saveFailed", { error: err.message }), 6000);
     waiter?.reject(err);
   }
 };
@@ -210,8 +215,16 @@ const scrollToggle = (() => {
   button.id = "pdfstarScrollToggle";
   button.className = "toolbarButton";
   button.type = "button";
-  button.title = "Défilement horizontal (⇧⌘H)";
-  button.innerHTML = "<span>Défilement horizontal</span>";
+  const span = document.createElement("span");
+  button.append(span);
+  const label = () => {
+    span.textContent = tr("button.horizontalScroll");
+    button.title = `${span.textContent} (⇧⌘H)`;
+  };
+  label();
+  api.onLanguage(label);
+  // pdf.js picks its locale once, when the window loads: say so on a switch.
+  api.onLanguage(() => toast(tr("toast.languageLater"), 5000));
   button.addEventListener("click", () => setScrollMode(isHorizontal() ? "vertical" : "horizontal"));
   document.getElementById("secondaryToolbarToggle")?.before(button);
   return button;
@@ -479,7 +492,7 @@ async function ocrPages(pages, { langs, force = false } = {}) {
       report.push({ page: n, skipped: "already has text" });
       continue;
     }
-    toast(`OCR · page ${n} (${i + 1}/${pages.length})…`, 0);
+    toast(tr("toast.ocrPage", { page: n, index: i + 1, total: pages.length }), 0);
     const { data, scale } = await renderPng(n, { scale: 3, maxSide: 4000 });
     const { text, words } = await api.ocr(data, langs);
     const viewport = viewportOf(await doc().getPage(n));
@@ -490,8 +503,8 @@ async function ocrPages(pages, { langs, force = false } = {}) {
     if (pdfWords.length) ops.push({ op: "ocr_text", page: n, words: pdfWords });
     report.push({ page: n, words: words.length, text: text.trim() });
   }
-  if (ops.length) await edit(ops, `Texte reconnu sur ${ops.length} page(s)`);
-  else toast("OCR : rien à reconnaître");
+  if (ops.length) await edit(ops, tr("toast.ocrDone", { count: ops.length }));
+  else toast(tr("toast.ocrNothing"));
   return report;
 }
 
@@ -674,7 +687,7 @@ const handlers = {
     }
     if (matches.length > 100) throw new Error(`${matches.length} matches: narrow with pages or occurrence`);
     const ops = matches.map((m) => ({ op: "highlight", page: m.page, rects: m.rects, color: color(c), contents: comment }));
-    const results = await edit(ops, `Surligné « ${query} » (${matches.length}×)`);
+    const results = await edit(ops, tr("edit.highlightText", { query, count: matches.length }));
     return { highlighted: matches.map((m, i) => ({ page: m.page, id: results[i]?.id, context: m.context })) };
   },
 
@@ -683,19 +696,19 @@ const handlers = {
     if (!parts.length) throw new Error("Nothing is selected in the viewer");
     const ops = parts.map((p) => ({ op: "highlight", page: p.page, rects: p.rects, color: color(c), contents: comment }));
     window.getSelection().removeAllRanges();
-    await edit(ops, "Sélection surlignée");
+    await edit(ops, tr("edit.highlightSelection"));
     return { text: parts[0].text, pages: parts.map((p) => p.page) };
   },
 
   async highlight_area({ page, rects, color: c = "yellow", comment }) {
     const pdfRects = await Promise.all(rects.map((r) => pdfRectFor(page, r)));
-    const [res] = await edit([{ op: "highlight", page, rects: pdfRects, color: color(c), contents: comment }], "Zone surlignée");
+    const [res] = await edit([{ op: "highlight", page, rects: pdfRects, color: color(c), contents: comment }], tr("edit.highlightArea"));
     return res;
   },
 
   async add_note({ page, x, y, text, color: c }) {
     const [px, , , py] = await pdfRectFor(page, { x, y, width: 0, height: 0 });
-    const [res] = await edit([{ op: "note", page, x: px, y: py, contents: text, color: color(c) }], "Note ajoutée");
+    const [res] = await edit([{ op: "note", page, x: px, y: py, contents: text, color: color(c) }], tr("edit.note"));
     return res;
   },
 
@@ -703,23 +716,23 @@ const handlers = {
     const lines = String(text).split("\n").length;
     const h = height ?? Math.max(font_size * 1.4 * lines + 4, font_size * 2);
     const rect = await pdfRectFor(page, { x, y, width, height: h });
-    const [res] = await edit([{ op: "freetext", page, rect, text, fontSize: font_size, color: color(c) }], "Texte ajouté");
+    const [res] = await edit([{ op: "freetext", page, rect, text, fontSize: font_size, color: color(c) }], tr("edit.text"));
     return res;
   },
 
   async add_image({ page, x, y, width, height, path }) {
     const rect = await pdfRectFor(page, { x, y, width, height });
-    await edit([{ op: "image", page, rect, path }], "Image apposée");
+    await edit([{ op: "image", page, rect, path }], tr("edit.image"));
     return { placed: true };
   },
 
   async delete_annotation({ page, id }) {
-    await edit([{ op: "delete_annotation", page: requirePage(page), id }], "Annotation supprimée");
+    await edit([{ op: "delete_annotation", page: requirePage(page), id }], tr("edit.deleteAnnotation"));
     return { deleted: id };
   },
 
   async fill_form({ values, flatten = false }) {
-    const [res] = await edit([{ op: "fill_form", values, flatten }], "Formulaire rempli");
+    const [res] = await edit([{ op: "fill_form", values, flatten }], tr("edit.fillForm"));
     return res;
   },
 
@@ -736,37 +749,37 @@ const handlers = {
     }
     if (matches.length > 200) throw new Error(`${matches.length} matches: narrow with pages or matches`);
     const ops = matches.map((m) => ({ op: "redact", page: m.page, rects: m.rects, text: query, fill: fillColor(fill) }));
-    const results = await edit(ops, `Caviardé « ${query} » (${matches.length}×)`);
+    const results = await edit(ops, tr("edit.redactText", { query, count: matches.length }));
     return { redacted: await redactionReport(results, matches) };
   },
 
   async redact_area({ page, x, y, width, height, fill }) {
     const rect = await pdfRectFor(page, { x, y, width, height });
-    const results = await edit([{ op: "redact", page, rects: [rect], fill: fillColor(fill) }], "Zone caviardée");
+    const results = await edit([{ op: "redact", page, rects: [rect], fill: fillColor(fill) }], tr("edit.redactArea"));
     return (await redactionReport(results))[0];
   },
 
   async redact_selection({ fill, interactive = false }) {
     const parts = selectionByPage();
     if (!parts.length) {
-      if (interactive) return toast("Sélectionne d'abord le texte à caviarder");
+      if (interactive) return toast(tr("toast.selectToRedact"));
       throw new Error("Nothing is selected in the viewer");
     }
     const ops = parts.map((p) => ({ op: "redact", page: p.page, rects: p.rects, snap: true, fill: fillColor(fill) }));
     window.getSelection().removeAllRanges();
-    const results = await edit(ops, "Sélection caviardée");
+    const results = await edit(ops, tr("edit.redactSelection"));
     return { text: parts[0].text, redacted: await redactionReport(results) };
   },
 
   // ----- pages -----
 
   async rotate_pages({ pages, degrees = 90 }) {
-    await edit([{ op: "rotate", pages: pagesParam(pages, app.pagesCount), degrees }], "Pages pivotées");
+    await edit([{ op: "rotate", pages: pagesParam(pages, app.pagesCount), degrees }], tr("edit.rotate"));
     return { pages: app.pagesCount };
   },
 
   async delete_pages({ pages }) {
-    await edit([{ op: "delete", pages: pagesParam(pages, app.pagesCount) }], "Pages supprimées");
+    await edit([{ op: "delete", pages: pagesParam(pages, app.pagesCount) }], tr("edit.delete"));
     return { pages: app.pagesCount };
   },
 
@@ -776,22 +789,22 @@ const handlers = {
     const rest = Array.from({ length: app.pagesCount }, (_, i) => i + 1).filter((p) => !moving.includes(p));
     const at = Math.max(0, Math.min(to - 1, rest.length));
     const order = [...rest.slice(0, at), ...moving, ...rest.slice(at)];
-    await edit([{ op: "reorder", order }], "Pages déplacées");
+    await edit([{ op: "reorder", order }], tr("edit.move"));
     return { order };
   },
 
   async reorder_pages({ order }) {
-    await edit([{ op: "reorder", order }], "Pages réordonnées");
+    await edit([{ op: "reorder", order }], tr("edit.reorder"));
     return { order };
   },
 
   async insert_pdf({ path, pages, at }) {
-    const [res] = await edit([{ op: "insert_pdf", source: path, pages: pages && pagesParam(pages, 10_000), at }], "Pages insérées");
+    const [res] = await edit([{ op: "insert_pdf", source: path, pages: pages && pagesParam(pages, 10_000), at }], tr("edit.insertPdf"));
     return { ...res, pages: app.pagesCount };
   },
 
   async insert_blank_page({ at, width, height }) {
-    await edit([{ op: "insert_blank", at, width, height }], "Page blanche insérée");
+    await edit([{ op: "insert_blank", at, width, height }], tr("edit.insertBlank"));
     return { pages: app.pagesCount };
   },
 
@@ -800,15 +813,15 @@ const handlers = {
   },
 
   async prompt_extract() {
-    const spec = await askText("Pages à extraire (ex. 1-3, 7) :", String(app.page));
+    const spec = await askText(tr("prompt.extract"), String(app.page));
     if (spec == null) return;
     const res = await handlers.extract_pages({ pages: spec });
-    if (res?.path) toast(`Extrait · ${res.path.split("/").pop()}`);
+    if (res?.path) toast(tr("toast.extracted", { name: res.path.split("/").pop() }));
   },
 
   async ocr({ pages, langs = ["eng", "fra"], force = false, interactive = false }) {
     if (interactive) {
-      const spec = await askText("Pages à reconnaître (OCR) :", `1-${app.pagesCount}`);
+      const spec = await askText(tr("prompt.ocr"), `1-${app.pagesCount}`);
       if (spec == null) return;
       pages = spec;
     }
@@ -819,7 +832,7 @@ const handlers = {
     const prev = editHistory.pop();
     if (!prev) throw new Error("No PDF Star edit to undo");
     await reload({ data: prev, filename: currentName ?? "document.pdf" }, { dirty: true });
-    toast("Modification annulée");
+    toast(tr("toast.undone"));
     return { pages: app.pagesCount };
   },
 

@@ -135,7 +135,7 @@ Before you redact: `search` first and show the user what will go, especially for
 
 ### Shape of the project
 
-Plain ES modules, **no build step**, no TypeScript, no UI framework. Electron main process in `src/main/`, the page side in `src/renderer/`, the MCP server in `mcp/`. pdf.js is vendored **unmodified** in `vendor/pdfjs` (6.4.299); all customisation goes through `src/renderer/boot.js` (viewer options set before startup) and `src/renderer/bridge.mjs` (handlers and a few patches of `PDFViewerApplication`). User-facing strings (menus, dialogs, toasts) are in French; code, comments and tool descriptions are in English. Comments explain *why*, not *what*.
+Plain ES modules, **no build step**, no TypeScript, no UI framework. Electron main process in `src/main/`, the page side in `src/renderer/`, the MCP server in `mcp/`. pdf.js is vendored **unmodified** in `vendor/pdfjs` (6.4.299); all customisation goes through `src/renderer/boot.js` (viewer options set before startup) and `src/renderer/bridge.mjs` (handlers and a few patches of `PDFViewerApplication`). Every user-facing text (menus, dialogs, toasts, prompts) lives in `src/renderer/strings.mjs`, in English (the default) and French, and is looked up by key — `t(key, vars)` in `src/main/main.js`, `tr(key, vars)` in `src/renderer/bridge.mjs`, both wrapping `t(lang, key, vars)` from `strings.mjs`: never hard-code one. The language is chosen in *View › Language* and stored in `<userData>/settings.json`. Code, comments, tool descriptions and error messages returned to MCP clients are in English. Comments explain *why*, not *what*.
 
 ### Data flow of one tool call
 
@@ -155,7 +155,7 @@ Two coordinate spaces meet in `bridge.mjs`: **view points** (MCP side: top-left 
 
 1. Declare it in `mcp/server.mjs` with `tool(name, description, zodShape, { readOnly?, destructive? })`. The description is what the client model reads: say what it does, its defaults, and its coordinate space.
 2. Implement it in the `handlers` object of `src/renderer/bridge.mjs` — or in `APP_METHODS` in `src/main/main.js` if it does not belong to one window.
-3. If it modifies the PDF, add an op to `OPS` in `src/main/pdfops.js` (PDF user space, 1-based pages) and call it through `edit(ops, toastMessage)` so it gets reload, undo and the dirty state for free.
+3. If it modifies the PDF, add an op to `OPS` in `src/main/pdfops.js` (PDF user space, 1-based pages) and call it through `edit(ops, tr("edit.yourKey"))` so it gets reload, undo and the dirty state for free; add the toast text to both languages in `src/renderer/strings.mjs`.
 4. Add a unit test for the op in `test/pdfops.test.mjs` (`node:test`, builds its PDFs with pdf-lib, no app needed).
 5. Update the tool list and count in `README.md`, `README.fr.md` and this file.
 

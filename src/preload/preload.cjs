@@ -1,7 +1,17 @@
 // Narrow, explicit API exposed to the viewer page as `window.pdfstar`.
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
+// Read synchronously so boot.js can hand pdf.js its locale before it starts.
+let language = ipcRenderer.sendSync("get-language");
+const languageListeners = [];
+ipcRenderer.on("language", (_e, lang) => {
+  language = lang;
+  for (const fn of languageListeners) fn(lang);
+});
+
 contextBridge.exposeInMainWorld("pdfstar", {
+  language: () => language,
+  onLanguage: (fn) => languageListeners.push(fn),
   onRpc(handler) {
     ipcRenderer.on("rpc", async (_e, { id, method, params }) => {
       try {
