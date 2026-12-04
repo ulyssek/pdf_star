@@ -240,6 +240,28 @@ app.appConfig.viewerContainer.addEventListener("wheel", (e) => {
   c.scrollLeft += e.deltaY;
 }, { passive: false });
 
+// ---------- thumbnail sidebar ----------
+
+// pdf.js draws thumbnails on the main thread, in ~15 ms slices per frame, as
+// soon as they scroll into view: on a long document the sidebar stutters. Hold
+// new thumbnail renders until the sidebar has stopped scrolling for a moment.
+{
+  const THUMB_SETTLE_MS = 150;
+  const thumbs = app.pdfThumbnailViewer;
+  const forceRendering = thumbs.forceRendering.bind(thumbs);
+  let scrolling = false;
+  let settleTimer;
+  thumbs.scrollableContainer.addEventListener("scroll", () => {
+    scrolling = true;
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(() => {
+      scrolling = false;
+      app.pdfRenderingQueue.renderHighestPriority();
+    }, THUMB_SETTLE_MS);
+  }, { passive: true });
+  thumbs.forceRendering = () => !scrolling && forceRendering();
+}
+
 // ---------- text & geometry ----------
 
 const measureCtx = document.createElement("canvas").getContext("2d");
