@@ -1,88 +1,107 @@
+<p align="center"><img src="assets/icon.png" width="112" alt="PDF Star icon"></p>
+
 # PDF Star
 
-Lecteur et éditeur PDF léger pour macOS, pensé pour remplacer Adobe Acrobat au quotidien — et **pilotable par Claude via MCP** : Claude voit ce que tu lis (page, sélection), surligne, annote, réorganise et remplit tes PDF directement dans la fenêtre ouverte.
+**English** · [Français](README.fr.md) · [For LLMs](README_for_llms.md)
 
-## Ce que fait l'appli
+A lightweight PDF reader and editor for macOS, built to replace Adobe Acrobat for everyday use — and **driven by Claude through MCP**: Claude sees what you are reading (page, selection), and highlights, annotates, redacts, reorganises and fills your PDFs right in the open window.
 
-- **Lecture** : vignettes, table des matières, recherche (Cmd+F), zoom, plein écran, impression — via le viewer de [pdf.js](https://github.com/mozilla/pdf.js) (le moteur PDF de Firefox), embarqué dans `vendor/pdfjs`.
-- **Annotation à la main** : surlignage, texte libre, dessin, images, commentaires, avec annuler/rétablir (outils natifs de pdf.js, en haut à droite).
-- **Signature** : l'éditeur de signature de pdf.js (dessinée, tapée ou importée), activé par défaut ici.
-- **Pages** : réorganiser, supprimer, extraire depuis le panneau des vignettes ; *Fichier › Extraire des pages…* et *Fichier › Fusionner des PDF…*.
-- **Formulaires** : remplissage direct dans la page.
-- **Caviardage** : *Édition › Caviarder la sélection* retire vraiment le texte sélectionné du fichier (pas un cache posé dessus) ; voir plus bas.
-- **OCR** : *Fichier › Reconnaître le texte (OCR)* ajoute une couche de texte invisible et cherchable aux pages scannées (tesseract.js, anglais + français ; les données de langue sont téléchargées au premier usage puis mises en cache).
-- **Enregistrer** : Cmd+S écrit le fichier d'origine, Cmd+Shift+S « Enregistrer sous ». La fermeture d'une fenêtre modifiée demande confirmation.
+## What the app does
+
+- **Reading**: thumbnails, table of contents, search (Cmd+F), zoom, full screen, printing — through the [pdf.js](https://github.com/mozilla/pdf.js) viewer (Firefox's PDF engine), bundled in `vendor/pdfjs`.
+- **Horizontal scrolling**: toolbar button or ⇧⌘H; the choice is remembered across launches.
+- **Annotating by hand**: highlights, free text, drawing, images, comments, with undo/redo (pdf.js's native tools, top right).
+- **Signing**: pdf.js's signature editor (drawn, typed or imported), turned on by default here.
+- **Pages**: reorder, delete, extract from the thumbnail sidebar; *Fichier › Extraire des pages…* (extract pages) and *Fichier › Fusionner des PDF…* (merge PDFs).
+- **Forms**: fill them in directly on the page.
+- **Redaction**: *Édition › Caviarder la sélection* (redact selection) truly removes the selected text from the file (not a box laid on top); see below.
+- **OCR**: *Fichier › Reconnaître le texte (OCR)* adds an invisible, searchable text layer to scanned pages (tesseract.js, English + French; language data is downloaded on first use, then cached).
+- **Saving**: Cmd+S writes the original file, Cmd+Shift+S is "Save as". Closing a modified window asks for confirmation.
+
+The app's menus are in French; the pdf.js viewer follows the system language.
 
 ## Installation
 
+Requirements: macOS and Node.js 20 or later. (PDF Star is an Electron app; it has only been tested on macOS.)
+
 ```sh
 npm install
-npm start                # lance l'appli en mode développement
-npm run dist             # construit dist/mac-arm64/PDF Star.app (non signée)
+npm start                # run the app in development mode
+npm run dist             # build dist/mac-arm64/PDF Star.app (unsigned)
 ```
 
-Pour en faire l'appli PDF par défaut : copie `PDF Star.app` dans `/Applications`, puis dans le Finder, *Lire les informations* sur un PDF › *Ouvrir avec* › PDF Star › *Tout modifier…*.
+To make it your default PDF app: copy `PDF Star.app` to `/Applications`, then in Finder, *Get Info* on a PDF › *Open with* › PDF Star › *Change All…*.
 
-L'appli n'étant pas signée, macOS bloque la première ouverture : clic droit › *Ouvrir*, ou `xattr -dr com.apple.quarantine "/Applications/PDF Star.app"`.
+The app is unsigned, so macOS blocks the first launch: right-click › *Open*, or `xattr -dr com.apple.quarantine "/Applications/PDF Star.app"`.
 
-## Le serveur MCP
+## The MCP server
 
 ```sh
-claude mcp add pdf-star -s user -- node /chemin/vers/pdf_star/mcp/server.mjs
+claude mcp add pdf-star -s user -- node /path/to/pdf_star/mcp/server.mjs
 ```
 
-Le serveur MCP (`mcp/server.mjs`, stdio) relaie chaque appel vers l'appli en cours d'exécution ; si elle est fermée, il la lance (l'app installée dans `/Applications` si elle existe, sinon la version de développement du dépôt).
+For any other MCP client, register the same command: `node /path/to/pdf_star/mcp/server.mjs` (stdio transport).
 
-**Outils** (35) — lecture : `list_documents`, `get_view_state`, `get_selection`, `read_text`, `search`, `get_outline`, `list_annotations`, `get_form_fields`, `render_page` (renvoie une image de la page, éventuellement zoomée sur une zone) ; navigation : `go_to_page`, `set_zoom` ; annotation : `highlight_text`, `highlight_selection`, `highlight_area`, `add_note`, `add_text`, `add_image`, `delete_annotation`, `fill_form` ; caviardage : `redact_text`, `redact_area`, `redact_selection` ; pages : `rotate_pages`, `delete_pages`, `move_pages`, `reorder_pages`, `insert_pdf`, `insert_blank_page`, `extract_pages`, `merge_files` ; divers : `ocr`, `undo_last_edit`, `open_document`, `close_document`, `save`.
+The MCP server relays each call to the running app; if the app is closed, it launches it (the copy installed in `/Applications` if there is one, otherwise the development version from the repository).
 
-**Coordonnées** : en « points de vue » — la page telle qu'affichée à 100 % (rotation comprise), origine en haut à gauche, y vers le bas, 1 unité = 1 point PDF. Une image `render_page` à l'échelle *s* a donc pixel = point × *s*.
+**Tools** (36) — reading: `list_documents`, `get_view_state`, `get_selection`, `read_text`, `search`, `get_outline`, `list_annotations`, `get_form_fields`, `render_page` (returns an image of the page, optionally zoomed into a region); navigation: `go_to_page`, `set_zoom`, `set_scroll_mode`; annotating: `highlight_text`, `highlight_selection`, `highlight_area`, `add_note`, `add_text`, `add_image`, `delete_annotation`, `fill_form`; redaction: `redact_text`, `redact_area`, `redact_selection`; pages: `rotate_pages`, `delete_pages`, `move_pages`, `reorder_pages`, `insert_pdf`, `insert_blank_page`, `extract_pages`, `merge_files`; other: `ocr`, `undo_last_edit`, `open_document`, `close_document`, `save`.
 
-**Les modifications ne touchent pas le disque** tant que `save` n'est pas appelé (ou Cmd+S) : elles marquent le document comme modifié, comme une édition à la main.
+**Coordinates** are "view points": the page as displayed at 100% zoom (rotation applied), origin top-left, y pointing down, 1 unit = 1 PDF point. A `render_page` image at scale *s* therefore has pixel = point × *s*.
 
-## Caviardage
+**Edits do not touch the disk** until `save` is called (or Cmd+S): they mark the document as modified, just like an edit made by hand.
 
-`redact_text` {query, pages?, matches?, fill?}, `redact_area` {page, x, y, width, height, fill?} et `redact_selection` {fill?} **retirent le contenu de la page** au lieu de le recouvrir : une fois enregistré, le texte caviardé n'est plus ni visible, ni cherchable, ni copiable, et il n'est plus nulle part dans le fichier. `matches` numérote les occurrences comme `search` (mêmes `query` et `pages`) ; `fill` vaut `white` (défaut), `black`, `none` ou une couleur hexadécimale. Comme les autres éditions, c'est annulable par `undo_last_edit` tant que le document n'est pas enregistré.
+Every tool's details (parameters, return values, limits, pitfalls) are in [README_for_llms.md](README_for_llms.md).
 
-Ce qui est retiré sous la zone :
-- **texte** : chaque glyphe que la zone touche, y compris dans les XObjects de formulaire (en-têtes partagés : seule la page visée change). Pour `redact_text` et `redact_selection`, la zone est d'abord recalée sur les glyphes exacts, si bien que les caractères voisins restent, même en italique ou crénés ;
-- **images** : les pixels dans la zone sont effacés (blanc) ; une image partagée avec d'autres pages est d'abord dupliquée, les autres pages gardent la leur ;
-- **dessins vectoriels** : ceux entièrement dans la zone (un tracé qui en dépasse reste entier) ;
-- **annotations** qui chevauchent la zone (surlignage, note, texte libre…) et leurs pop-ups, ainsi que la vignette de la page. Les champs de formulaire restent (les supprimer casserait le formulaire) : ils sont signalés dans `form_fields_not_redacted`.
+## Redaction
 
-Le fichier est réécrit en entier (pas de mise à jour incrémentale) et les objets devenus orphelins sont supprimés : les révisions antérieures ne survivent pas.
+`redact_text` {query, pages?, matches?, fill?}, `redact_area` {page, x, y, width, height, fill?} and `redact_selection` {fill?} **remove the content from the page** instead of covering it: once saved, the redacted text can no longer be seen, searched or copied, and it is nowhere left in the file. `matches` numbers the occurrences the same way `search` does (same `query` and `pages`); `fill` is `white` (default), `black`, `none` or a hex colour. Like every other edit, it can be undone with `undo_last_edit` until the document is saved.
 
-Moteur : [PDFium](https://pdfium.googlesource.com/pdfium/) (le moteur PDF de Chrome) compilé en WebAssembly par [@embedpdf/pdfium](https://www.npmjs.com/package/@embedpdf/pdfium) (MIT, version épinglée), sans dépendance native. pdf-lib sait réécrire une page mais pas dire quel glyphe d'une chaîne est où ; PDFium, si.
+What is removed under the area:
+- **text**: every glyph the area touches, including inside form XObjects (shared headers: only the targeted page changes). For `redact_text` and `redact_selection`, the area is first snapped to the exact glyphs, so neighbouring characters stay, even italic or kerned ones;
+- **images**: the pixels inside the area are erased (white); an image shared with other pages is duplicated first, so the other pages keep theirs;
+- **vector drawings**: those entirely inside the area (a path that extends beyond it stays whole);
+- **annotations** overlapping the area (highlight, note, free text…) and their pop-ups, as well as the page thumbnail. Form fields stay (removing them would break the form): they are reported in `form_fields_not_redacted`.
+
+The file is rewritten in full (no incremental update) and objects left orphaned are deleted: earlier revisions do not survive.
+
+Engine: [PDFium](https://pdfium.googlesource.com/pdfium/) (Chrome's PDF engine) compiled to WebAssembly by [@embedpdf/pdfium](https://www.npmjs.com/package/@embedpdf/pdfium) (MIT, pinned version), with no native dependency. pdf-lib can rewrite a page but cannot tell which glyph of a string sits where; PDFium can.
 
 ## Architecture
 
 ```
-src/main/main.js           fenêtres, menus, fermeture, aiguillage des appels MCP vers la bonne fenêtre
-src/main/protocol.js       protocole pdfstar:// : sert le viewer, nos fichiers et les PDF locaux depuis une seule origine
-src/main/bridge-server.js  serveur JSON-RPC sur 127.0.0.1, jeton dans ~/.pdf_star/bridge.json (mode 600)
-src/main/pdfops.js         éditions avec pdf-lib (pages, annotations avec apparence, formulaires, couche OCR, finitions du caviardage)
-src/main/redact.js         caviardage avec PDFium (WebAssembly) : recalage sur les glyphes, retrait du contenu
+src/main/main.js           windows, menus, closing, routing MCP calls to the right window
+src/main/protocol.js       pdfstar:// protocol: serves the viewer, our files and local PDFs from a single origin
+src/main/bridge-server.js  JSON-RPC server on 127.0.0.1, token in ~/.pdf_star/bridge.json (mode 600)
+src/main/pdfops.js         edits with pdf-lib (pages, annotations with appearances, forms, OCR layer, redaction finishing)
+src/main/redact.js         redaction with PDFium (WebAssembly): snapping to glyphs, removing content
 src/main/ocr.js            tesseract.js
-src/preload/preload.cjs    API minimale exposée à la page (window.pdfstar)
-src/renderer/boot.js       active les fonctions expérimentales de pdf.js avant son démarrage
-src/renderer/bridge.mjs    sauvegarde, état « modifié », et les gestionnaires des outils MCP côté fenêtre
-mcp/server.mjs             serveur MCP stdio
-vendor/pdfjs               viewer pdf.js 6.4.299 (distribution officielle, non modifiée)
+src/preload/preload.cjs    minimal API exposed to the page (window.pdfstar)
+src/renderer/boot.js       turns on pdf.js's experimental features before it starts
+src/renderer/bridge.mjs    saving, "modified" state, scrolling, and the window-side handlers behind the MCP tools
+mcp/server.mjs             stdio MCP server
+vendor/pdfjs               pdf.js viewer 6.4.299 (official distribution, unmodified)
 ```
 
-**Le choix clé** : les éditions demandées par le MCP passent par pdf-lib (le PDF est modifié puis rechargé à la même page et au même zoom), tandis que les éditions à la main restent celles de pdf.js. Les deux convergent à l'enregistrement : les annotations natives non enregistrées sont intégrées avant chaque édition MCP, donc rien ne se perd. Contrepartie : une édition MCP vide la pile d'annulation native de pdf.js ; `undo_last_edit` (et *Édition › Annuler*) défait les éditions MCP.
+**The key design choice**: edits requested through MCP go through pdf-lib (the PDF is modified, then reloaded at the same page and zoom), while edits made by hand stay pdf.js's own. The two converge on save: unsaved native annotations are folded in before every MCP edit, so nothing is lost. The trade-off: an MCP edit clears pdf.js's native undo stack; `undo_last_edit` (and *Édition › Annuler*) undoes MCP edits.
 
-**Pourquoi un verrou de sauvegarde** : `PDFViewerApplication.close()` de pdf.js sauvegarde automatiquement un document modifié, et chaque rechargement passe par là ; `bridge.mjs` neutralise cette sauvegarde pendant ses propres rechargements pour ne jamais écraser le fichier dans ton dos.
+**Why a save lock**: pdf.js's `PDFViewerApplication.close()` automatically saves a modified document, and every reload goes through it; `bridge.mjs` suppresses that save during its own reloads so the file is never overwritten behind your back.
+
+**Security**: the bridge between the MCP server and the app listens only on `127.0.0.1`, on a random port, and requires a random token regenerated at each launch and readable only by your user (`~/.pdf_star/bridge.json`, mode 600).
 
 ## Tests
 
 ```sh
-npm test                                   # tests unitaires de pdfops (sans l'appli)
-node scripts/mcp-smoke.mjs fichier.pdf     # bout en bout : client MCP → serveur → appli
+npm test                                   # pdfops unit tests (no app needed)
+node scripts/mcp-smoke.mjs file.pdf        # end to end: MCP client → server → app
 ```
 
-## Limites connues
+## Known limitations
 
-- Le texte ajouté (`add_text`, couche OCR) utilise Helvetica standard : accents français OK, mais pas les symboles hors latin étendu (remplacés par « ? »).
-- Le surlignage par `highlight_text` mesure les caractères avec les polices du PDF chargées par pdf.js : très précis sur les pages déjà affichées, approximatif d'environ 1 point ailleurs.
-- La qualité de l'OCR dépend de la résolution du scan (300 dpi recommandé).
-- Caviardage : seul le contenu des pages est traité. Un texte repris ailleurs (métadonnées, signets, texte alternatif d'un PDF balisé, valeur d'un champ de formulaire) reste où il est. Sur une page scannée, c'est l'image qu'il faut caviarder (`redact_area`), la couche OCR seule ne suffit pas. Si une même image apparaît deux fois sur une page, les deux placements perdent les pixels effacés.
+- Added text (`add_text`, OCR layer) uses standard Helvetica: French accents are fine, but symbols outside extended Latin are not (replaced with "?").
+- `highlight_text` measures characters with the PDF's fonts as loaded by pdf.js: very precise on pages already displayed, off by about 1 point elsewhere.
+- OCR quality depends on the scan resolution (300 dpi recommended).
+- Redaction: only page content is processed. Text repeated elsewhere (metadata, bookmarks, alt text of a tagged PDF, a form field's value) stays where it is. On a scanned page, it is the image that must be redacted (`redact_area`); the OCR layer alone is not enough. If the same image appears twice on one page, both placements lose the erased pixels.
+
+## License
+
+[MIT](LICENSE). pdf.js (`vendor/pdfjs`) is under the Apache 2.0 license, see `vendor/pdfjs/LICENSE`.
