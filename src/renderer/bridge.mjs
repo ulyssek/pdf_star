@@ -691,9 +691,12 @@ const handlers = {
     return { highlighted: matches.map((m, i) => ({ page: m.page, id: results[i]?.id, context: m.context })) };
   },
 
-  async highlight_selection({ color: c = "yellow", comment }) {
-    const parts = selectionByPage();
-    if (!parts.length) throw new Error("Nothing is selected in the viewer");
+  async highlight_selection({ color: c = "yellow", comment, interactive = false, selection }) {
+    const parts = selection ?? selectionByPage();
+    if (!parts.length) {
+      if (interactive) return toast(tr("toast.selectToHighlight"));
+      throw new Error("Nothing is selected in the viewer");
+    }
     const ops = parts.map((p) => ({ op: "highlight", page: p.page, rects: p.rects, color: color(c), contents: comment }));
     window.getSelection().removeAllRanges();
     await edit(ops, tr("edit.highlightSelection"));
@@ -759,8 +762,8 @@ const handlers = {
     return (await redactionReport(results))[0];
   },
 
-  async redact_selection({ fill, interactive = false }) {
-    const parts = selectionByPage();
+  async redact_selection({ fill, interactive = false, selection }) {
+    const parts = selection ?? selectionByPage();
     if (!parts.length) {
       if (interactive) return toast(tr("toast.selectToRedact"));
       throw new Error("Nothing is selected in the viewer");
@@ -848,11 +851,15 @@ const SERIAL = new Set([
   "delete_annotation", "fill_form", "redact_text", "redact_area", "redact_selection",
   "rotate_pages", "delete_pages", "move_pages", "reorder_pages", "insert_pdf", "insert_blank_page",
 ]);
+const SELECTION_METHODS = new Set(["highlight_selection", "redact_selection"]);
 let queue = Promise.resolve();
 
 api.onRpc(async (method, params) => {
   const handler = handlers[method];
   if (!handler) throw new Error(`Unknown method: ${method}`);
+  // The selection as it is now, not when the queue gets to the call: by then an
+  // earlier edit's reload may have cleared it, or the user selected something else.
+  if (SELECTION_METHODS.has(method)) params = { ...params, selection: selectionByPage() };
   const run = async () => (await handler(params ?? {})) ?? { ok: true };
   if (!SERIAL.has(method)) return run();
   const result = queue.then(run, run);
