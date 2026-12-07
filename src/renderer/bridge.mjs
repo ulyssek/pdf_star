@@ -17,6 +17,7 @@ let currentName = null;
 let suppressSave = false;
 let saveAsNext = false;
 let pendingSave = null;
+let reloading = false; // inside reload(): the document is briefly gone, then reopened
 const editHistory = []; // bytes before each MCP edit, for undo_last_edit
 
 // ---------- small UI helpers ----------
@@ -126,18 +127,22 @@ async function reload(source, { dirty }) {
   const scale = app.pdfViewer.currentScaleValue;
   const pagesReady = new Promise((resolve) => app.eventBus.on("pagesinit", resolve, { once: true }));
   app.pdfDocument?.annotationStorage.resetModified();
-  suppressSave = true;
+  suppressSave = reloading = true;
   try {
-    await app.open(source);
+    try {
+      await app.open(source);
+    } finally {
+      suppressSave = false;
+    }
+    if (dirty) app._mergedDocumentNeedsSaving = true;
+    else delete app._mergedDocumentNeedsSaving;
+    await pagesReady;
+    if (scale) {
+      app.pdfViewer.currentScaleValue = scale;
+      app.page = Math.min(page, app.pagesCount);
+    }
   } finally {
-    suppressSave = false;
-  }
-  if (dirty) app._mergedDocumentNeedsSaving = true;
-  else delete app._mergedDocumentNeedsSaving;
-  await pagesReady;
-  if (scale) {
-    app.pdfViewer.currentScaleValue = scale;
-    app.page = Math.min(page, app.pagesCount);
+    reloading = false;
   }
   app.setTitle();
 }
@@ -268,14 +273,18 @@ app.appConfig.viewerContainer.addEventListener("wheel", (e) => {
 // pdf.js reports every jump to it: links, outline, thumbnails, the page box.
 const nav = (() => {
   const back = [], forward = [];
+  let pausedUntil = 0;
+  let loading = false;
   const here = () => {
+    app.pdfViewer.update(); // _location otherwise lags until the next animation frame
     const { pageNumber, top, left } = app.pdfViewer._location ?? {};
     return pageNumber ? { page: pageNumber, top, left } : null;
   };
   const same = (a, b) => a && b && a.page === b.page && Math.abs(a.top - b.top) < 1 && Math.abs(a.left - b.left) < 1;
   const show = ({ page, top, left }) => app.pdfViewer.scrollPageIntoView({
-    pageNumber: Math.min(page, app.pagesCount),
+    pageNumber: Math.min(page, app.pdfLinkService.pagesCount),
     destArray: [null, { name: "XYZ" }, left, top, null],
+    allowNegativeOffset: true,
   });
   const step = (from, to) => {
     const target = from.pop();
@@ -288,20 +297,59 @@ const nav = (() => {
   return {
     // Called by pdf.js just before a jump.
     pushCurrentPosition() {
+      if (loading || Date.now() < pausedUntil) return;
       const now = here();
-      if (!now || same(now, back.at(-1))) return;
+      if (!now) return;
+      forward.length = 0;
+      if (same(now, back.at(-1))) return;
       back.push(now);
       if (back.length > 100) back.shift();
-      forward.length = 0;
     },
     push() {},
     pushPage() {},
     back: () => step(back, forward),
     forward: () => step(forward, back),
     clear() { back.length = forward.length = 0; },
+    // Ignore jumps for a moment: pdf.js follows its own page edits with one.
+    pause(ms) { pausedUntil = Date.now() + ms; },
+    // pdf.js restores the view of a newly opened document through the link
+    // service: those are not jumps the user made.
+    set loading(value) { loading = value; },
   };
 })();
 app.pdfLinkService.setHistory(nav);
+
+// Page edits made in pdf.js's thumbnail sidebar renumber pages, and its "add
+// file" reopens the document without going through reload() (see app.open
+// below): either way, the saved positions would point at other pages.
+app.eventBus.on("pagesedited", () => {
+  nav.clear();
+  nav.pause(200);
+});
+{
+  // pdf.js applies the initial view right before documentinit, and applies it
+  // again once the pages are loaded (pagesloaded) when page sizes differ: wait
+  // for both, in either order, then for the microtasks that follow.
+  let waiting = new Set();
+  const seen = (evt) => {
+    waiting.delete(evt);
+    if (!waiting.size) setTimeout(() => (nav.loading = false), 0);
+  };
+  app.eventBus.on("documentinit", () => seen("documentinit"));
+  app.eventBus.on("pagesloaded", () => seen("pagesloaded"));
+  const open = app.open.bind(app);
+  app.open = async (...args) => {
+    if (!reloading) nav.clear();
+    nav.loading = true;
+    waiting = new Set(["documentinit", "pagesloaded"]);
+    try {
+      return await open(...args);
+    } catch (err) {
+      nav.loading = false;
+      throw err;
+    }
+  };
+}
 
 // ---------- thumbnail sidebar ----------
 
@@ -705,23 +753,26 @@ const handlers = {
 
   // ----- Go menu -----
 
+  // Keyboard shortcuts: quietly nothing in an empty window or mid-reload.
   go({ to }) {
-    doc();
+    if (!app.pdfDocument || reloading) return;
     if (to === "next") app.pdfViewer.nextPage();
     else if (to === "previous") app.pdfViewer.previousPage();
     else if (to === "first") app.pdfLinkService.goToPage(1);
-    else if (to === "last") app.pdfLinkService.goToPage(app.pagesCount);
+    else if (to === "last") app.pdfLinkService.goToPage(app.pdfLinkService.pagesCount);
     else if (to === "back") nav.back();
     else if (to === "forward") nav.forward();
     else throw new Error(`Unknown destination: ${to}`);
   },
 
+  // pdfLinkService.pagesCount, not app.pagesCount: it follows sidebar page edits.
   async prompt_go_to_page() {
-    doc();
-    const value = await askText(tr("prompt.goToPage", { count: app.pagesCount }), String(app.page));
-    if (value == null) return;
-    const page = Number(value.trim());
-    if (!Number.isInteger(page) || page < 1 || page > app.pagesCount) return toast(tr("toast.noSuchPage", { page: value.trim(), count: app.pagesCount }));
+    if (!app.pdfDocument) return;
+    const value = await askText(tr("prompt.goToPage", { count: app.pdfLinkService.pagesCount }), String(app.page));
+    if (value == null || !app.pdfDocument) return;
+    const spec = value.trim(), count = app.pdfLinkService.pagesCount;
+    const page = app.pdfViewer.pageLabelToPageNumber(spec) || Number(spec); // a label ("iv") or a number
+    if (!Number.isInteger(page) || page < 1 || page > count) return toast(tr("toast.noSuchPage", { page: spec, count }));
     app.pdfLinkService.goToPage(page);
   },
 
@@ -906,6 +957,7 @@ const handlers = {
     const prev = editHistory.pop();
     if (!prev) throw new Error("No PDF Star edit to undo");
     await reload({ data: prev, filename: currentName ?? "document.pdf" }, { dirty: true });
+    nav.clear(); // the undone edit may have renumbered pages
     toast(tr("toast.undone"));
     return { pages: app.pagesCount };
   },

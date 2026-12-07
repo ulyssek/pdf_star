@@ -471,7 +471,7 @@ function buildMenu() {
         { label: t("menu.firstPage"), ...shown("Home"), click: () => sendToFocused("go", { to: "first" }) },
         { label: t("menu.lastPage"), ...shown("End"), click: () => sendToFocused("go", { to: "last" }) },
         { type: "separator" },
-        { label: t("menu.goToPage"), accelerator: "Alt+CmdOrCtrl+G", click: () => sendToFocused("prompt_go_to_page") },
+        { label: t("menu.goToPage"), ...shown("Alt+CmdOrCtrl+G"), click: () => sendToFocused("prompt_go_to_page") },
       ],
     },
     { role: "windowMenu" },
