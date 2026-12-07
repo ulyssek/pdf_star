@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, dialog, ipcMain, shell } from "electron";
+import { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, shell } from "electron";
 import path from "node:path";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
@@ -101,6 +101,7 @@ function createWindow() {
   });
   // pdf.js blocks unload when there are changes; we already asked in "close".
   win.webContents.on("will-prevent-unload", (event) => event.preventDefault());
+  win.webContents.on("context-menu", (_e, params) => showContextMenu(entry, params));
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: "deny" };
@@ -119,6 +120,30 @@ function createWindow() {
   win.loadURL(VIEWER_URL);
   lastFocused = id;
   return entry;
+}
+
+// Electron shows no menu on right-click: give the usual one, plus the
+// selection actions a reader expects next to Copy.
+function showContextMenu(entry, { isEditable, selectionText, linkURL }) {
+  const items = [];
+  if (isEditable) {
+    items.push({ role: "cut", label: t("menu.cut") }, { role: "copy", label: t("menu.copy") }, { role: "paste", label: t("menu.paste") });
+  } else if (selectionText.trim()) {
+    const run = (method) => () => callRenderer(entry, method, { interactive: true }).catch((err) => dialog.showErrorBox("PDF Star", err.message));
+    items.push(
+      { role: "copy", label: t("menu.copy") },
+      { type: "separator" },
+      { label: t("menu.highlightSelection"), click: run("highlight_selection") },
+      { label: t("menu.redactSelection"), click: run("redact_selection") },
+    );
+  }
+  if (linkURL && /^(https?|mailto):/.test(linkURL)) {
+    if (items.length) items.push({ type: "separator" });
+    items.push({ label: t("menu.copyLink"), click: () => clipboard.writeText(linkURL) });
+  }
+  if (items.length) items.push({ type: "separator" });
+  items.push({ role: "selectAll", label: t("menu.selectAll") });
+  Menu.buildFromTemplate(items).popup({ window: entry.win });
 }
 
 async function onWindowClose(event, entry) {
@@ -397,6 +422,7 @@ function buildMenu() {
         { type: "separator" },
         { label: t("menu.find"), ...shown("CmdOrCtrl+F"), click: () => sendToFocused("open_find") },
         { type: "separator" },
+        { label: t("menu.highlightSelection"), click: () => sendToFocused("highlight_selection", { interactive: true }) },
         { label: t("menu.redactSelection"), click: () => sendToFocused("redact_selection", { interactive: true }) },
       ],
     },

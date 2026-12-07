@@ -691,9 +691,12 @@ const handlers = {
     return { highlighted: matches.map((m, i) => ({ page: m.page, id: results[i]?.id, context: m.context })) };
   },
 
-  async highlight_selection({ color: c = "yellow", comment }) {
+  async highlight_selection({ color: c = "yellow", comment, interactive = false }) {
     const parts = selectionByPage();
-    if (!parts.length) throw new Error("Nothing is selected in the viewer");
+    if (!parts.length) {
+      if (interactive) return toast(tr("toast.selectToHighlight"));
+      throw new Error("Nothing is selected in the viewer");
+    }
     const ops = parts.map((p) => ({ op: "highlight", page: p.page, rects: p.rects, color: color(c), contents: comment }));
     window.getSelection().removeAllRanges();
     await edit(ops, tr("edit.highlightSelection"));
