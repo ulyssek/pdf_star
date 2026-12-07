@@ -142,12 +142,16 @@ async function reload(source, { dirty }) {
   app.setTitle();
 }
 
+// Page operations that renumber pages, after which saved positions point elsewhere.
+const RENUMBERING = new Set(["delete", "reorder", "insert_pdf", "insert_blank"]);
+
 async function edit(ops, message) {
   const before = await currentBytes();
   const { bytes, results } = await api.applyOps(before.slice(), ops);
   editHistory.push(before);
   if (editHistory.length > 20) editHistory.shift();
   await reload({ data: bytes, filename: currentName ?? "document.pdf" }, { dirty: true });
+  if (ops.some((o) => RENUMBERING.has(o.op))) nav.clear();
   if (message) toast(`✦ ${message}`);
   return results;
 }
@@ -255,6 +259,49 @@ app.appConfig.viewerContainer.addEventListener("wheel", (e) => {
   e.preventDefault();
   c.scrollLeft += e.deltaY;
 }, { passive: false });
+
+// ---------- back / forward ----------
+
+// pdf.js's own history is off (boot.js: disableHistory): it keeps positions in
+// the window's URL history and starts over on every reload, i.e. after each
+// edit. This one keeps them in memory, so Back still works after a highlight.
+// pdf.js reports every jump to it: links, outline, thumbnails, the page box.
+const nav = (() => {
+  const back = [], forward = [];
+  const here = () => {
+    const { pageNumber, top, left } = app.pdfViewer._location ?? {};
+    return pageNumber ? { page: pageNumber, top, left } : null;
+  };
+  const same = (a, b) => a && b && a.page === b.page && Math.abs(a.top - b.top) < 1 && Math.abs(a.left - b.left) < 1;
+  const show = ({ page, top, left }) => app.pdfViewer.scrollPageIntoView({
+    pageNumber: Math.min(page, app.pagesCount),
+    destArray: [null, { name: "XYZ" }, left, top, null],
+  });
+  const step = (from, to) => {
+    const target = from.pop();
+    if (!target) return false;
+    const now = here();
+    if (now) to.push(now);
+    show(target);
+    return true;
+  };
+  return {
+    // Called by pdf.js just before a jump.
+    pushCurrentPosition() {
+      const now = here();
+      if (!now || same(now, back.at(-1))) return;
+      back.push(now);
+      if (back.length > 100) back.shift();
+      forward.length = 0;
+    },
+    push() {},
+    pushPage() {},
+    back: () => step(back, forward),
+    forward: () => step(forward, back),
+    clear() { back.length = forward.length = 0; },
+  };
+})();
+app.pdfLinkService.setHistory(nav);
 
 // ---------- thumbnail sidebar ----------
 
@@ -529,6 +576,7 @@ const handlers = {
     currentName = path.split("/").pop();
     await reload({ url }, { dirty: false });
     editHistory.length = 0;
+    nav.clear();
     return { pages: app.pagesCount };
   },
 
@@ -649,9 +697,32 @@ const handlers = {
 
   // ----- navigation -----
 
+  // Through the link service, so Back returns to where the user was.
   go_to_page({ page }) {
-    app.page = requirePage(page);
+    app.pdfLinkService.goToPage(requirePage(page));
     return { current_page: app.page };
+  },
+
+  // ----- Go menu -----
+
+  go({ to }) {
+    doc();
+    if (to === "next") app.pdfViewer.nextPage();
+    else if (to === "previous") app.pdfViewer.previousPage();
+    else if (to === "first") app.pdfLinkService.goToPage(1);
+    else if (to === "last") app.pdfLinkService.goToPage(app.pagesCount);
+    else if (to === "back") nav.back();
+    else if (to === "forward") nav.forward();
+    else throw new Error(`Unknown destination: ${to}`);
+  },
+
+  async prompt_go_to_page() {
+    doc();
+    const value = await askText(tr("prompt.goToPage", { count: app.pagesCount }), String(app.page));
+    if (value == null) return;
+    const page = Number(value.trim());
+    if (!Number.isInteger(page) || page < 1 || page > app.pagesCount) return toast(tr("toast.noSuchPage", { page: value.trim(), count: app.pagesCount }));
+    app.pdfLinkService.goToPage(page);
   },
 
   set_zoom({ zoom }) {

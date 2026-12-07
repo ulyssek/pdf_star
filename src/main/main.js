@@ -460,6 +460,20 @@ function buildMenu() {
         { role: "toggleDevTools", label: t("menu.devTools") },
       ],
     },
+    {
+      label: t("menu.go"),
+      submenu: [
+        { label: t("menu.back"), accelerator: "CmdOrCtrl+[", click: () => sendToFocused("go", { to: "back" }) },
+        { label: t("menu.forward"), accelerator: "CmdOrCtrl+]", click: () => sendToFocused("go", { to: "forward" }) },
+        { type: "separator" },
+        { label: t("menu.previousPage"), accelerator: "Alt+CmdOrCtrl+Up", click: () => sendToFocused("go", { to: "previous" }) },
+        { label: t("menu.nextPage"), accelerator: "Alt+CmdOrCtrl+Down", click: () => sendToFocused("go", { to: "next" }) },
+        { label: t("menu.firstPage"), ...shown("Home"), click: () => sendToFocused("go", { to: "first" }) },
+        { label: t("menu.lastPage"), ...shown("End"), click: () => sendToFocused("go", { to: "last" }) },
+        { type: "separator" },
+        { label: t("menu.goToPage"), accelerator: "Alt+CmdOrCtrl+G", click: () => sendToFocused("prompt_go_to_page") },
+      ],
+    },
     { role: "windowMenu" },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));

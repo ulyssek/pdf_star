@@ -15,6 +15,7 @@ Lecteur et éditeur PDF léger pour macOS, pensé pour remplacer Adobe Acrobat a
 ## Ce que fait l'appli
 
 - **Lecture** : vignettes, table des matières, recherche (Cmd+F), zoom, plein écran, impression — via le viewer de [pdf.js](https://github.com/mozilla/pdf.js) (le moteur PDF de Firefox), embarqué dans `vendor/pdfjs`.
+- **Navigation** : le menu *Aller* ramène là où on était après avoir suivi un lien, une entrée de la table des matières ou une vignette (*Retour* ⌘[, *Avancer* ⌘]), et propose page précédente/suivante/première/dernière et *Aller à la page…* (⌥⌘G). Le retour survit aux éditions, mais il est vidé quand on supprime, déplace ou insère des pages.
 - **Sélectionner et copier du texte** : glisser pour sélectionner, Cmd+C pour copier, ou clic droit sur la sélection pour *Copier*, *Rechercher* (dictionnaire), *Surligner la sélection* (⌃⌘H) et *Caviarder la sélection*. Une page scannée n'a pas de texte à sélectionner tant qu'on n'a pas lancé l'OCR (plus bas).
 - **Défilement horizontal** : bouton dans la barre d'outils ou ⇧⌘H ; le choix est mémorisé d'un lancement à l'autre.
 - **Annotation à la main** : surlignage, texte libre, dessin, images, commentaires, avec annuler/rétablir (outils natifs de pdf.js, en haut à droite).
