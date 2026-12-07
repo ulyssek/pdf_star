@@ -124,16 +124,31 @@ function createWindow() {
 
 // Electron shows no menu on right-click: give the usual one, plus the
 // selection actions a reader expects next to Copy.
+// Select All stays in the Edit menu only: in the viewer it reaches just the
+// pages pdf.js has laid out, so highlighting or redacting it would miss the rest.
 function showContextMenu(entry, { isEditable, selectionText, linkURL }) {
   const items = [];
+  const selected = selectionText.trim();
   if (isEditable) {
-    items.push({ role: "cut", label: t("menu.cut") }, { role: "copy", label: t("menu.copy") }, { role: "paste", label: t("menu.paste") });
-  } else if (selectionText.trim()) {
-    const run = (method) => () => callRenderer(entry, method, { interactive: true }).catch((err) => dialog.showErrorBox("PDF Star", err.message));
+    items.push(
+      { role: "cut", label: t("menu.cut") },
+      { role: "copy", label: t("menu.copy") },
+      { role: "paste", label: t("menu.paste") },
+      { role: "selectAll", label: t("menu.selectAll") },
+    );
+  } else if (selected) {
+    const run = (method) => () => {
+      if (!entry.win.isDestroyed()) callRenderer(entry, method, { interactive: true }).catch((err) => dialog.showErrorBox("PDF Star", err.message));
+    };
+    const word = selected.length > 24 ? `${selected.slice(0, 24)}…` : selected;
     items.push(
       { role: "copy", label: t("menu.copy") },
+      ...(process.platform === "darwin"
+        ? [{ label: t("menu.lookUp", { word }), click: () => entry.win.isDestroyed() || entry.win.webContents.showDefinitionForSelection() }]
+        : []),
       { type: "separator" },
       { label: t("menu.highlightSelection"), click: run("highlight_selection") },
+      { type: "separator" },
       { label: t("menu.redactSelection"), click: run("redact_selection") },
     );
   }
@@ -141,9 +156,7 @@ function showContextMenu(entry, { isEditable, selectionText, linkURL }) {
     if (items.length) items.push({ type: "separator" });
     items.push({ label: t("menu.copyLink"), click: () => clipboard.writeText(linkURL) });
   }
-  if (items.length) items.push({ type: "separator" });
-  items.push({ role: "selectAll", label: t("menu.selectAll") });
-  Menu.buildFromTemplate(items).popup({ window: entry.win });
+  if (items.length) Menu.buildFromTemplate(items).popup({ window: entry.win });
 }
 
 async function onWindowClose(event, entry) {
@@ -422,7 +435,7 @@ function buildMenu() {
         { type: "separator" },
         { label: t("menu.find"), ...shown("CmdOrCtrl+F"), click: () => sendToFocused("open_find") },
         { type: "separator" },
-        { label: t("menu.highlightSelection"), click: () => sendToFocused("highlight_selection", { interactive: true }) },
+        { label: t("menu.highlightSelection"), accelerator: "CmdOrCtrl+Ctrl+H", click: () => sendToFocused("highlight_selection", { interactive: true }) },
         { label: t("menu.redactSelection"), click: () => sendToFocused("redact_selection", { interactive: true }) },
       ],
     },

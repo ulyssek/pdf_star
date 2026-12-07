@@ -15,7 +15,7 @@ A lightweight PDF reader and editor for macOS, built to replace Adobe Acrobat fo
 ## What the app does
 
 - **Reading**: thumbnails, table of contents, search (Cmd+F), zoom, full screen, printing — through the [pdf.js](https://github.com/mozilla/pdf.js) viewer (Firefox's PDF engine), bundled in `vendor/pdfjs`.
-- **Selecting and copying text**: drag to select, Cmd+C to copy, or right-click the selection for *Copy*, *Highlight Selection* and *Redact Selection*. Scanned pages have no text to select until you run OCR (below).
+- **Selecting and copying text**: drag to select, Cmd+C to copy, or right-click the selection for *Copy*, *Look Up*, *Highlight Selection* (⌃⌘H) and *Redact Selection*. Scanned pages have no text to select until you run OCR (below).
 - **Horizontal scrolling**: toolbar button or ⇧⌘H; the choice is remembered across launches.
 - **Annotating by hand**: highlights, free text, drawing, images, comments, with undo/redo (pdf.js's native tools, top right).
 - **Signing**: pdf.js's signature editor (drawn, typed or imported), turned on by default here.
