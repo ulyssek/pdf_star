@@ -67,7 +67,7 @@ All coordinates in and out of the tools are **view points**: the page as display
 
 | Tool | Arguments | Notes |
 |---|---|---|
-| `go_to_page` | `page` | Scrolls the user's view. |
+| `go_to_page` | `page` | Scrolls the user's view. The jump is recorded, so the user can return with *Go › Back* (⌘[). |
 | `set_zoom` | `zoom`: number (1 = 100 %) or `in`, `out`, `auto`, `page-width`, `page-fit`, `page-actual` | Returns the new zoom. |
 | `set_scroll_mode` | `mode`: `vertical`, `horizontal`, `wrapped`, `page` | Remembered across launches. |
 
