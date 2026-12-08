@@ -54,14 +54,14 @@ All coordinates in and out of the tools are **view points**: the page as display
 
 | Tool | Arguments | Returns / notes |
 |---|---|---|
-| `get_view_state` | `document?` | `{path, title, author, pages, current_page, visible_pages, zoom, unsaved_changes, selection, has_form}` |
+| `get_view_state` | `document?` | `{path, title, author, pages, current_page, visible_pages, zoom, unsaved_changes, selection, has_form, xfa}`. `xfa`: `"dynamic"` (an Adobe XFA form laid out from XFA alone), `"static"` (XFA data over ordinary AcroForm fields) or `null`. See *XFA forms* below. |
 | `get_selection` | `document?` | `{text, pages}`, or `{text: null}` if nothing is selected. |
 | `read_text` | `document?`, `pages?` (default: current page) | `[{page, text}]`. At most 50 pages per call. Scanned pages without a text layer return empty text: use `render_page`, or `ocr`. |
 | `search` | `query`, `pages?`, `limit?` (default 50), `show_in_viewer?` (default true) | `{count, matches: [{page, context, rects}]}`. Case-insensitive, whitespace-collapsed, Unicode NFKC; **accents are not folded** (`é` ≠ `e`). A match can span line breaks. |
 | `get_outline` | `document?` | Flat list `[{depth, title, page}]`. |
 | `list_annotations` | `pages?`, `include_links?` | `[{id, page, type, contents, author, rect, color, url?}]`. Form widgets and pop-ups are skipped; links only with `include_links`. Annotations the user just drew by hand show up only after a save or after your next edit (which folds them in). |
-| `get_form_fields` | `document?` | `[{name, type, value, page, read_only, options?}]`, type ∈ text, checkbox, radio, dropdown, list, signature. Reflects unsaved values typed by the user. |
-| `render_page` | `page?` (default current), `scale?` (0.25–4, default 1.5), `region?` `{x, y, width, height}` | PNG image + `{width, height, scale, page_size}`. Includes annotations and unsaved edits. The scale is capped so the longest side stays ≤ 2400 px; with `region`, it is raised to at least 3 (then capped the same way) to read small print. |
+| `get_form_fields` | `document?` | `[{name, type, value, page, read_only, label?, options?, multiline?}]`, type ∈ text, checkbox, radio, dropdown, list, signature. `label` is the field's tooltip (what it asks), when the form has one. Reflects unsaved values typed by the user. On a dynamic XFA form, `options` of radios and dropdowns are `{value, name?, label?}` objects. |
+| `render_page` | `page?` (default current), `scale?` (0.25–4, default 1.5), `region?` `{x, y, width, height}` | PNG image + `{width, height, scale, page_size}`. Includes annotations and unsaved edits. The scale is capped so the longest side stays ≤ 2400 px; with `region`, it is raised to at least 3 (then capped the same way) to read small print. On a dynamic XFA form, the page is a screenshot of the viewer: the user's view jumps to it for a moment, and the scale is also capped so the area fits in the window. |
 
 **Navigation**
 
@@ -82,7 +82,7 @@ All coordinates in and out of the tools are **view points**: the page as display
 | `add_text` | `page`, `x`, `y`, `text`, `width?` (200), `height?`, `font_size?` (12), `color?` (black) | Visible text box, top-left at (x, y); wraps inside `width`, grows downward as needed. Helvetica: characters outside extended Latin become "?". |
 | `add_image` | `page`, `path` (PNG/JPEG), `x`, `y`, `width`, `height` | Fits the image in the box, keeping its aspect ratio. **Stamped into the page content, not an annotation**: `delete_annotation` cannot remove it, only `undo_last_edit`. |
 | `delete_annotation` | `page`, `id` (from `list_annotations`, e.g. `"12R"`) | |
-| `fill_form` | `values: {fieldName: value}`, `flatten?` | Text → string, checkbox → boolean, radio / dropdown → an option value, list → array of values. Names come from `get_form_fields`. `flatten: true` bakes the values in and removes the fields: only on request. |
+| `fill_form` | `values: {fieldName: value}`, `flatten?` | Text → string, checkbox → boolean, radio / dropdown → an option value, list → array of values. Names come from `get_form_fields`. `flatten: true` bakes the values in and removes the fields: only on request, and not on XFA or encrypted forms. On XFA and encrypted forms, an option can also be given by its label (any case) or, for a radio, by its `name`; `false` or `""` clears a radio. Every name and value is checked before anything is written. |
 
 **Redaction** — real removal, not a box on top. See the [README](README.md#redaction) for exactly what is removed.
 
@@ -121,12 +121,21 @@ Before you redact: `search` first and show the user what will go, especially for
 - Calls that change the document (edits, `undo_last_edit`, `save`, `ocr`) are queued in the window and run one after another, in arrival order, so parallel calls are safe and none is lost. Reading tools are not queued. There is no transaction across calls: to undo several edits, call `undo_last_edit` several times.
 - `highlight_text` places highlights from the fonts pdf.js has loaded: exact on pages already displayed, off by about 1 pt elsewhere. If precision matters, `go_to_page` first, or use `search` rects with `highlight_area`.
 
+### XFA forms
+
+Adobe XFA forms (most government forms, e.g. Canada's IRCC `IMM` forms) come in two kinds, which `get_view_state` reports as `xfa`:
+
+- **`"dynamic"`**: the form exists only as XFA, and pdf.js lays it out as HTML. Fields are named after the XFA subforms around them, e.g. `form1.Page1.PersonalDetails.Name.FamilyName`; a radio group is named after its exclusion group, and its `options` list each radio's export `value`, its `name` (`No`, `Yes`…) and its `label`. A field repeated on several pages (a header bound to the same data) is listed once, and filling it fills every copy. Fields without a `label` are usually helpers the form's scripts compute: leave them alone.
+- **`"static"`**: ordinary AcroForm fields with an XFA copy of their data. They behave like any AcroForm field, but filling writes the XFA data too, as Adobe reads that copy.
+
+Filling either kind (and any encrypted form) goes through pdf.js and is saved as an **incremental update**: the original bytes stay intact, so the form's Adobe usage-rights signature still holds and Adobe Reader keeps its fill-in and *Validate* features. PDF Star does not run the form's scripts: tell the user that validation, computed fields and the barcode pages happen when they open the saved file in Adobe Reader and press its *Validate* button. Other edits (annotations, pages, redaction) fail on encrypted files.
+
 ### Recipes
 
 - **"Highlight the sentence about X"**: `search` → pick the right match from its `context` → `highlight_text` with `occurrence`, or `highlight_area` with that match's `rects`.
 - **"What's in this figure?"**: `render_page` for the page, then again with a `region` around the figure.
 - **"Sign here"**: `render_page`, locate the signature line, convert pixels → points (÷ scale), `add_image` with the signature file in a box just above the line, `render_page` to check.
-- **"Fill this form"**: `get_form_fields` → `fill_form` → `render_page` to check → `save` only if asked.
+- **"Fill this form"**: `get_form_fields` → `fill_form` → `render_page` to check → `save` only if asked. On an XFA form, read each field's `label` to know what it asks, and give dropdowns their label ("France") rather than guessing the code.
 - **"Remove the client's name everywhere"**: `search` (show the user the count and contexts) → `redact_text` → `render_page` on a sample of the pages → `save` when the user confirms.
 
 ---
@@ -163,7 +172,7 @@ Two coordinate spaces meet in `bridge.mjs`: **view points** (MCP side: top-left 
 
 ```sh
 npm start                                  # dev app; renderer console is mirrored in the terminal
-npm test                                   # unit tests of pdfops / redaction
+npm test                                   # unit tests of pdfops / redaction / forms
 node scripts/mcp-smoke.mjs some.pdf        # end to end: MCP client → server → app
 ```
 
@@ -179,6 +188,8 @@ curl -s -H "authorization: Bearer $(jq -r .token $B)" -H 'content-type: applicat
 ### Fragile spots
 
 - `bridge.mjs` uses private pdf.js APIs (`_hasChanges`, `_getVisiblePages`, `_layerProperties`, `_mergedDocumentNeedsSaving`, `forceRendering` of the thumbnail viewer). **Re-check all of them when upgrading `vendor/pdfjs`.**
+- Forms through pdf.js (`fill_form` on XFA or encrypted files, `src/renderer/forms.mjs`) rely on pdf.js internals too: the shape of `pdfDocument.allXfaHtml` (`xfaPage`, `xfaField`, `xfaExclgroup` classes; `dataId`, `xfaOn`, `xfaName` attributes) and the annotation-storage values its form layers write (XFA: the data value, keyed by `dataId`; AcroForm: `{value}` per widget id). pdf.js writes the XFA datasets of a static form as it saves each widget, and a radio turned off writes an empty value: that is why `acroStorageValues` saves the radios turned off first, in a separate pass. `npm test` covers forms.mjs against a cut-down tree; check a real XFA form by hand after an upgrade.
+- `render_page` on a dynamic XFA form calls Electron's `capturePage`, which returns the last frame the compositor drew: `renderXfaPng` waits for pdf.js to finish the page, then a moment more, before taking it.
 - pdf.js auto-saves a modified document when it closes it, and every reload closes it: `reload()` sets `suppressSave` around `app.open()` so a reload never writes the file. Keep any new reload path inside it.
 - MCP calls usually arrive while the window is in the background; `main.js` disables Chromium's background throttling so pdf.js keeps rendering. Do not remove those switches.
 - `@embedpdf/pdfium` is pinned to an exact version because `redact.js` calls its low-level exports directly (`EPDFPage_ApplyRedactions`, `PDFiumExt_*`).

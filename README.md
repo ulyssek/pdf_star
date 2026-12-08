@@ -21,7 +21,7 @@ A lightweight PDF reader and editor for macOS, built to replace Adobe Acrobat fo
 - **Annotating by hand**: highlights, free text, drawing, images, comments, with undo/redo (pdf.js's native tools, top right).
 - **Signing**: pdf.js's signature editor (drawn, typed or imported), turned on by default here.
 - **Pages**: reorder, delete, extract from the thumbnail sidebar; *File › Extract Pages…* and *File › Merge PDFs…*.
-- **Forms**: fill them in directly on the page.
+- **Forms**: fill them in directly on the page, including Adobe XFA forms (government forms such as Canada's IRCC ones). Filling saves as an incremental update, so the form's Adobe usage rights survive: open the result in Adobe Reader and its own buttons (*Validate*, barcodes) still work.
 - **Redaction**: *Edit › Redact Selection* truly removes the selected text from the file (not a box laid on top); see below.
 - **OCR**: *File › Recognize Text (OCR)* adds an invisible, searchable text layer to scanned pages (tesseract.js, English + French; language data is downloaded on first use, then cached).
 - **Saving**: Cmd+S writes the original file, Cmd+Shift+S is "Save as". Closing a modified window asks for confirmation.
@@ -97,11 +97,14 @@ src/preload/preload.cjs    minimal API exposed to the page (window.pdfstar)
 src/renderer/boot.js       turns on pdf.js's experimental features before it starts
 src/renderer/strings.mjs   every user-facing text, in English and French (menus, dialogs, toasts)
 src/renderer/bridge.mjs    saving, "modified" state, scrolling, and the window-side handlers behind the MCP tools
+src/renderer/forms.mjs     form fields of XFA and encrypted forms, filled through pdf.js instead of pdf-lib
 mcp/server.mjs             stdio MCP server
 vendor/pdfjs               pdf.js viewer 6.4.299 (official distribution, unmodified)
 ```
 
 **The key design choice**: edits requested through MCP go through pdf-lib (the PDF is modified, then reloaded at the same page and zoom), while edits made by hand stay pdf.js's own. The two converge on save: unsaved native annotations are folded in before every MCP edit, so nothing is lost. The trade-off: an MCP edit clears pdf.js's native undo stack; `undo_last_edit` (and *Edit › Undo*) undoes MCP edits.
+
+**One exception, forms that pdf-lib would break**: `fill_form` on an XFA form or an encrypted one goes through pdf.js instead. pdf-lib rewrites the whole file, cannot write encryption, and fills only the AcroForm fields while Adobe reads the XFA data. pdf.js appends an incremental update that also writes the XFA datasets, and leaves the original bytes, and the usage-rights signature over them, untouched.
 
 **Why a save lock**: pdf.js's `PDFViewerApplication.close()` automatically saves a modified document, and every reload goes through it; `bridge.mjs` suppresses that save during its own reloads so the file is never overwritten behind your back.
 
@@ -110,7 +113,7 @@ vendor/pdfjs               pdf.js viewer 6.4.299 (official distribution, unmodif
 ## Tests
 
 ```sh
-npm test                                   # pdfops unit tests (no app needed)
+npm test                                   # pdfops and forms unit tests (no app needed)
 node scripts/mcp-smoke.mjs file.pdf        # end to end: MCP client → server → app
 ```
 
@@ -119,6 +122,8 @@ node scripts/mcp-smoke.mjs file.pdf        # end to end: MCP client → server �
 - Added text (`add_text`, OCR layer) uses standard Helvetica: French accents are fine, but symbols outside extended Latin are not (replaced with "?").
 - `highlight_text` measures characters with the PDF's fonts as loaded by pdf.js: very precise on pages already displayed, off by about 1 point elsewhere.
 - OCR quality depends on the scan resolution (300 dpi recommended).
+- XFA forms: PDF Star fills them but does not run their scripts. Validation buttons, computed fields and barcodes work in Adobe Reader only. Encrypted PDFs (most government forms) can be filled and saved, but other MCP edits (annotations, pages, redaction) fail on them, because pdf-lib cannot write encryption.
+- `render_page` on a dynamic XFA form takes a screenshot of the page as displayed. The user's view jumps to that page for a moment, and the resolution is limited by the window size.
 - Redaction: only page content is processed. Text repeated elsewhere (metadata, bookmarks, alt text of a tagged PDF, a form field's value) stays where it is. On a scanned page, it is the image that must be redacted (`redact_area`); the OCR layer alone is not enough. If the same image appears twice on one page, both placements lose the erased pixels.
 
 ## License
