@@ -21,7 +21,7 @@ Lecteur et éditeur PDF léger pour macOS, pensé pour remplacer Adobe Acrobat a
 - **Annotation à la main** : surlignage, texte libre, dessin, images, commentaires, avec annuler/rétablir (outils natifs de pdf.js, en haut à droite).
 - **Signature** : l'éditeur de signature de pdf.js (dessinée, tapée ou importée), activé par défaut ici.
 - **Pages** : réorganiser, supprimer, extraire depuis le panneau des vignettes ; *Fichier › Extraire des pages…* et *Fichier › Fusionner des PDF…*.
-- **Formulaires** : remplissage direct dans la page.
+- **Formulaires** : remplissage direct dans la page, y compris les formulaires XFA d'Adobe (formulaires administratifs, comme ceux d'IRCC au Canada). Le remplissage est enregistré en mise à jour incrémentale : les droits d'utilisation Adobe du formulaire survivent, et ses propres boutons (*Valider*, codes-barres) marchent encore quand on l'ouvre dans Adobe Reader.
 - **Caviardage** : *Édition › Caviarder la sélection* retire vraiment le texte sélectionné du fichier (pas un cache posé dessus) ; voir plus bas.
 - **OCR** : *Fichier › Reconnaître le texte (OCR)* ajoute une couche de texte invisible et cherchable aux pages scannées (tesseract.js, anglais + français ; les données de langue sont téléchargées au premier usage puis mises en cache).
 - **Enregistrer** : Cmd+S écrit le fichier d'origine, Cmd+Shift+S « Enregistrer sous ». La fermeture d'une fenêtre modifiée demande confirmation.
@@ -97,11 +97,14 @@ src/preload/preload.cjs    API minimale exposée à la page (window.pdfstar)
 src/renderer/boot.js       active les fonctions expérimentales de pdf.js avant son démarrage
 src/renderer/strings.mjs   tous les textes affichés, en anglais et en français (menus, dialogues, messages)
 src/renderer/bridge.mjs    sauvegarde, état « modifié », défilement, et les gestionnaires des outils MCP côté fenêtre
+src/renderer/forms.mjs     champs des formulaires XFA et chiffrés, remplis par pdf.js au lieu de pdf-lib
 mcp/server.mjs             serveur MCP stdio
 vendor/pdfjs               viewer pdf.js 6.4.299 (distribution officielle, non modifiée)
 ```
 
 **Le choix clé** : les éditions demandées par le MCP passent par pdf-lib (le PDF est modifié puis rechargé à la même page et au même zoom), tandis que les éditions à la main restent celles de pdf.js. Les deux convergent à l'enregistrement : les annotations natives non enregistrées sont intégrées avant chaque édition MCP, donc rien ne se perd. Contrepartie : une édition MCP vide la pile d'annulation native de pdf.js ; `undo_last_edit` (et *Édition › Annuler*) défait les éditions MCP.
+
+**Une exception, les formulaires que pdf-lib abîmerait** : `fill_form` sur un formulaire XFA ou chiffré passe par pdf.js. pdf-lib réécrit tout le fichier, ne sait pas écrire le chiffrement, et ne remplit que les champs AcroForm alors qu'Adobe lit les données XFA. pdf.js ajoute une mise à jour incrémentale qui écrit aussi les données XFA, et laisse intacts les octets d'origine, donc la signature des droits d'utilisation qui les couvre.
 
 **Pourquoi un verrou de sauvegarde** : `PDFViewerApplication.close()` de pdf.js sauvegarde automatiquement un document modifié, et chaque rechargement passe par là ; `bridge.mjs` neutralise cette sauvegarde pendant ses propres rechargements pour ne jamais écraser le fichier dans ton dos.
 
@@ -110,7 +113,7 @@ vendor/pdfjs               viewer pdf.js 6.4.299 (distribution officielle, non m
 ## Tests
 
 ```sh
-npm test                                   # tests unitaires de pdfops (sans l'appli)
+npm test                                   # tests unitaires de pdfops et des formulaires (sans l'appli)
 node scripts/mcp-smoke.mjs fichier.pdf     # bout en bout : client MCP → serveur → appli
 ```
 
@@ -119,6 +122,8 @@ node scripts/mcp-smoke.mjs fichier.pdf     # bout en bout : client MCP → serve
 - Le texte ajouté (`add_text`, couche OCR) utilise Helvetica standard : accents français OK, mais pas les symboles hors latin étendu (remplacés par « ? »).
 - Le surlignage par `highlight_text` mesure les caractères avec les polices du PDF chargées par pdf.js : très précis sur les pages déjà affichées, approximatif d'environ 1 point ailleurs.
 - La qualité de l'OCR dépend de la résolution du scan (300 dpi recommandé).
+- Formulaires XFA : PDF Star les remplit mais n'exécute pas leurs scripts. Les boutons de validation, les champs calculés et les codes-barres ne marchent que dans Adobe Reader. Les PDF chiffrés (la plupart des formulaires administratifs) peuvent être remplis et enregistrés, mais les autres éditions MCP (annotations, pages, caviardage) échouent sur eux, faute pour pdf-lib de savoir écrire le chiffrement.
+- `render_page` sur un formulaire XFA dynamique fait une capture de la page telle qu'affichée. La vue de l'utilisateur saute un instant sur cette page, et la résolution est limitée par la taille de la fenêtre.
 - Caviardage : seul le contenu des pages est traité. Un texte repris ailleurs (métadonnées, signets, texte alternatif d'un PDF balisé, valeur d'un champ de formulaire) reste où il est. Sur une page scannée, c'est l'image qu'il faut caviarder (`redact_area`), la couche OCR seule ne suffit pas. Si une même image apparaît deux fois sur une page, les deux placements perdent les pixels effacés.
 
 ## Licence

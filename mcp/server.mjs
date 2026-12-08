@@ -166,7 +166,7 @@ tool("list_annotations", "List annotations (highlights, notes, text boxes, inkâ€
   include_links: z.boolean().optional(),
 }, { readOnly: true });
 
-tool("get_form_fields", "List fillable form fields with type, current value, page and options.", { document: documentArg }, { readOnly: true });
+tool("get_form_fields", "List fillable form fields with type, current value, page, label (the field's tooltip: what it asks) and options. Works on Adobe XFA forms (e.g. government forms) too.", { document: documentArg }, { readOnly: true });
 
 server.registerTool(
   "render_page",
@@ -264,7 +264,7 @@ tool("delete_annotation", "Delete an annotation by the id from list_annotations.
   id: z.string(),
 });
 
-tool("fill_form", "Fill form fields by name (from get_form_fields). Text fields take strings, checkboxes booleans, radio groups and dropdowns an option value. flatten bakes the values in.", {
+tool("fill_form", "Fill form fields by name (from get_form_fields). Text fields take strings, checkboxes booleans, radio groups and dropdowns an option value (on XFA and encrypted forms, also an option's label or name). flatten bakes the values in (not on XFA or encrypted forms). XFA and encrypted forms are saved as an incremental update that keeps Adobe Reader's usage rights; their scripts (validation, barcodes) run only in Adobe Reader.", {
   document: documentArg,
   values: z.record(z.string(), z.union([z.string(), z.boolean(), z.array(z.string())])),
   flatten: z.boolean().optional(),

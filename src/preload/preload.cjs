@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld("pdfstar", {
   applyOps: (bytes, ops) => ipcRenderer.invoke("apply-ops", { bytes, ops }),
   extract: (bytes, pages, output, overwrite) => ipcRenderer.invoke("extract", { bytes, pages, output, overwrite }),
   ocr: (png, langs) => ipcRenderer.invoke("ocr", { png, langs }),
+  capture: (rect) => ipcRenderer.invoke("capture", rect),
   openPath: (path) => ipcRenderer.invoke("open-path", { path }),
   openDialog: () => ipcRenderer.invoke("open-dialog"),
   docPath: () => ipcRenderer.invoke("doc-path"),

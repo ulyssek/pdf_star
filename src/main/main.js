@@ -345,7 +345,14 @@ ipcMain.handle("extract", async (e, { bytes, pages, output, overwrite }) => {
 
 ipcMain.handle("ocr", (_e, { png, langs }) => recognizeWords(Buffer.from(png, "base64"), { langs, cacheDir: app.getPath("userData") }));
 
-ipcMain.handle("open-path", (e, { path: p }) => openPath(p, { preferred: entryFor(e.sender) }).then(() => true));
+// A screenshot of part of the window, in CSS pixels; the PNG comes back at the
+// screen's resolution, so its size is read from the PNG header.
+ipcMain.handle("capture", async (e, rect) => {
+  const png = (await e.sender.capturePage(rect)).toPNG();
+  return { data: png.toString("base64"), width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
+});
+
+ipcMain.handle("open-path",(e, { path: p }) => openPath(p, { preferred: entryFor(e.sender) }).then(() => true));
 
 ipcMain.handle("open-dialog", (e) => openDialog(BrowserWindow.fromWebContents(e.sender)));
 
