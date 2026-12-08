@@ -174,12 +174,25 @@ async function commit(before, bytes, message) {
 // datasets that Adobe reads instead of the AcroForm fields. `phases` are
 // lists of [storage key, value], each saved before the next is stored.
 async function fillThroughViewer(phases, message) {
+  // Pages reorganised in the sidebar would be saved by rewriting the file
+  // (extractPages), which is exactly what this path avoids.
+  if (app.pdfThumbnailViewer?.hasStructuralChanges()) {
+    throw new Error("Save or undo the page changes made in the sidebar before filling this form");
+  }
+  const wasDirty = app._hasChanges();
   const before = await currentBytes();
   let bytes = before;
-  for (const [i, entries] of phases.entries()) {
-    if (i > 0) await reload({ data: bytes, filename: currentName ?? "document.pdf" }, { dirty: true });
-    for (const [key, value] of entries) doc().annotationStorage.setValue(key, value);
-    bytes = await doc().saveDocument();
+  try {
+    for (const [i, entries] of phases.entries()) {
+      if (i > 0) await reload({ data: bytes, filename: currentName ?? "document.pdf" }, { dirty: true });
+      for (const [key, value] of entries) doc().annotationStorage.setValue(key, value);
+      bytes = await doc().saveDocument();
+    }
+  } catch (err) {
+    // Values half stored, or the first phase already shown: go back to the
+    // document as it was, or the next save would write a partial fill.
+    await reload({ data: before, filename: currentName ?? "document.pdf" }, { dirty: wasDirty }).catch(() => {});
+    throw err;
   }
   await commit(before, bytes, message);
 }
@@ -616,6 +629,7 @@ const until = async (test, ms = 5000) => {
   }
 };
 const RENDERING_FINISHED = 3; // pdf.js RenderingStates.FINISHED
+const SCROLL_PAGE = 3; // pdf.js ScrollMode.PAGE: only the current page is in the DOM
 
 // A pure XFA page is HTML that pdf.js lays out in the viewer, not canvas
 // content: it is photographed as displayed, at a zoom where the area fits in
@@ -624,8 +638,13 @@ async function renderXfaPng(n, { scale = 1.5, region = null } = {}) {
   const base = viewportOf(await doc().getPage(n));
   const area = region ?? { x: 0, y: 0, width: base.width, height: base.height };
   const viewer = app.pdfViewer, box = viewer.container;
-  const saved = { scale: viewer.currentScaleValue, top: box.scrollTop, left: box.scrollLeft };
   const fit = Math.min((box.clientWidth - 16) / area.width, (box.clientHeight - 16) / area.height);
+  // A minimised or hidden window has no frame to capture.
+  if (document.visibilityState === "hidden" || !(fit > 0)) {
+    throw new Error("The PDF Star window must be visible (not minimised) to render a page of a dynamic XFA form");
+  }
+  const saved = { scale: viewer.currentScaleValue, page: viewer.currentPageNumber, top: box.scrollTop, left: box.scrollLeft };
+  const pageMode = viewer.scrollMode === SCROLL_PAGE;
   const zoom = Math.min(scale / (window.devicePixelRatio || 1), fit);
   // Top-left of the area on screen: the page box starts inside its border.
   const origin = (view) => {
@@ -635,6 +654,7 @@ async function renderXfaPng(n, { scale = 1.5, region = null } = {}) {
   try {
     // `zoom` is CSS pixels per point; the viewer's 100% is 96/72 of them.
     viewer.currentScaleValue = String(zoom / PixelsPerInch.PDF_TO_CSS_UNITS);
+    if (pageMode) viewer.currentPageNumber = n;
     const view = viewer.getPageView(n - 1);
     const at = origin(view), frame = box.getBoundingClientRect();
     box.scrollTop += at.y - frame.top - 8;
@@ -650,6 +670,7 @@ async function renderXfaPng(n, { scale = 1.5, region = null } = {}) {
     return { ...shot, scale: Math.round((shot.width / area.width) * 1000) / 1000, page_size: { width: base.width, height: base.height } };
   } finally {
     viewer.currentScaleValue = saved.scale;
+    if (pageMode) viewer.currentPageNumber = saved.page;
     box.scrollTop = saved.top;
     box.scrollLeft = saved.left;
   }
@@ -1086,7 +1107,11 @@ api.onRpc(async (method, params) => {
   // earlier edit's reload may have cleared it, or the user selected something else.
   if (SELECTION_METHODS.has(method)) params = { ...params, selection: selectionByPage() };
   const run = async () => (await handler(params ?? {})) ?? { ok: true };
-  if (!SERIAL.has(method)) return run();
+  // render_page on a dynamic XFA form changes the zoom and scroll for a
+  // moment: a reload meanwhile would keep that zoom, and two such renders
+  // would each "restore" the other's.
+  const serial = SERIAL.has(method) || (method === "render_page" && !!app.pdfDocument?.isPureXfa);
+  if (!serial) return run();
   const result = queue.then(run, run);
   queue = result.catch(() => {});
   return result;

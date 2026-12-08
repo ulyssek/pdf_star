@@ -100,3 +100,49 @@ test("AcroForm values through pdf.js: a radio switched off is saved first", () =
   assert.throws(() => acroStorageValues(widgets, { yesno: "3" }), /not an option/);
   assert.throws(() => acroStorageValues(widgets, { ok: "yes" }), /true or false/);
 });
+
+test("XFA copies of one field: fillable if any copy is, radios listed once, a cleared group reads null", () => {
+  const tree = {
+    name: "div",
+    children: [
+      // The read-only copy comes first: a header shown on every page.
+      div(["xfaPage"], "Page1", [div(["xfaSubform"], "Header", [
+        field("Name", { name: "input", attributes: { type: "text", dataId: "n1" } }, ["xfaReadOnly"]),
+        div(["xfaExclgroup"], "Sex", [radio("F", "s1", "1"), radio("M", "s1", "2")]),
+      ])]),
+      div(["xfaPage"], "Page2", [div(["xfaSubform"], "Header", [
+        field("Name", { name: "input", attributes: { type: "text", dataId: "n1", "aria-label": "Your name" } }),
+        div(["xfaExclgroup"], "Sex", [radio("F", "s1", "1"), radio("M", "s1", "2")]),
+      ])]),
+    ],
+  };
+  const fields = xfaFields(tree, (key) => ({ s1: "" })[key]);
+  const [name, sex] = fields;
+  assert.equal(fields.length, 2);
+  assert.equal(name.read_only, false);
+  assert.equal(name.label, "Your name");
+  assert.deepEqual(sex.choices.map((c) => c.value), ["1", "2"]);
+  assert.equal(sex.value, null);
+});
+
+test("A name or label shared by several options is refused, not resolved to the first", () => {
+  const widgets = [
+    { id: "1R", fieldName: "yn", fieldType: "Btn", radioButton: true, buttonValue: "Y", alternativeText: "Do you agree?" },
+    { id: "2R", fieldName: "yn", fieldType: "Btn", radioButton: true, buttonValue: "N", alternativeText: "Do you agree?" },
+  ];
+  assert.throws(() => acroStorageValues(widgets, { yn: "do you agree?" }), /ambiguous.*Y, N/);
+  assert.deepEqual(acroStorageValues(widgets, { yn: "N" }), [[["1R", { value: false }]], [["2R", { value: true }]]]);
+});
+
+test("AcroForm through pdf.js: a radio group cannot be cleared, checkboxes left off are saved first", () => {
+  const widgets = [
+    { id: "1R", fieldName: "yn", fieldType: "Btn", radioButton: true, buttonValue: "Y" },
+    { id: "2R", fieldName: "yn", fieldType: "Btn", radioButton: true, buttonValue: "N" },
+    { id: "3R", fieldName: "kind", fieldType: "Btn", exportValue: "A" },
+    { id: "4R", fieldName: "kind", fieldType: "Btn", exportValue: "B" },
+  ];
+  assert.throws(() => acroStorageValues(widgets, { yn: false }), /cannot be cleared/);
+  assert.throws(() => acroStorageValues(widgets, { yn: "" }), /cannot be cleared/);
+  assert.deepEqual(acroStorageValues(widgets, { kind: true }), [[["4R", { value: false }]], [["3R", { value: true }]]]);
+  assert.deepEqual(acroStorageValues(widgets, { kind: false }), [[["3R", { value: false }], ["4R", { value: false }]]]);
+});

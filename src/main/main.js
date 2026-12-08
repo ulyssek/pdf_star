@@ -348,11 +348,15 @@ ipcMain.handle("ocr", (_e, { png, langs }) => recognizeWords(Buffer.from(png, "b
 // A screenshot of part of the window, in CSS pixels; the PNG comes back at the
 // screen's resolution, so its size is read from the PNG header.
 ipcMain.handle("capture", async (e, rect) => {
-  const png = (await e.sender.capturePage(rect)).toPNG();
+  const image = await e.sender.capturePage(rect);
+  // Empty when the window is minimised or hidden: say so rather than fail
+  // reading the header of an empty PNG.
+  if (image.isEmpty()) throw new Error("The PDF Star window must be visible (not minimised) to render a page of a dynamic XFA form");
+  const png = image.toPNG();
   return { data: png.toString("base64"), width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
 });
 
-ipcMain.handle("open-path",(e, { path: p }) => openPath(p, { preferred: entryFor(e.sender) }).then(() => true));
+ipcMain.handle("open-path", (e, { path: p }) => openPath(p, { preferred: entryFor(e.sender) }).then(() => true));
 
 ipcMain.handle("open-dialog", (e) => openDialog(BrowserWindow.fromWebContents(e.sender)));
 
