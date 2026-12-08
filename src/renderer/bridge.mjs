@@ -6,11 +6,12 @@
 // 1 PDF point. render_page at scale s yields an image where pixel = point * s.
 
 import { t } from "./strings.mjs";
+import { xfaFields, describeXfaField, xfaStorageValues, acroStorageValues } from "./forms.mjs";
 
 const app = window.PDFViewerApplication;
 const api = window.pdfstar;
 await app.initializedPromise;
-const { AnnotationMode } = globalThis.pdfjsLib;
+const { AnnotationMode, PixelsPerInch } = globalThis.pdfjsLib;
 const tr = (key, vars) => t(api.language(), key, vars);
 
 let currentName = null;
@@ -153,12 +154,56 @@ const RENUMBERING = new Set(["delete", "reorder", "insert_pdf", "insert_blank"])
 async function edit(ops, message) {
   const before = await currentBytes();
   const { bytes, results } = await api.applyOps(before.slice(), ops);
+  await commit(before, bytes, message);
+  if (ops.some((o) => RENUMBERING.has(o.op))) nav.clear();
+  return results;
+}
+
+// Shows `bytes` in place of `before`, which undo_last_edit can bring back.
+async function commit(before, bytes, message) {
   editHistory.push(before);
   if (editHistory.length > 20) editHistory.shift();
   await reload({ data: bytes, filename: currentName ?? "document.pdf" }, { dirty: true });
-  if (ops.some((o) => RENUMBERING.has(o.op))) nav.clear();
   if (message) toast(`✦ ${message}`);
-  return results;
+}
+
+// Form filling through pdf.js rather than pdf-lib. pdf.js saves by appending an
+// incremental update: the original bytes stay as they were, so an Adobe
+// usage-rights signature over them still holds (Adobe Reader then keeps
+// filling and validating enabled); it also writes encrypted files and the XFA
+// datasets that Adobe reads instead of the AcroForm fields. `phases` are
+// lists of [storage key, value], each saved before the next is stored.
+async function fillThroughViewer(phases, message) {
+  const before = await currentBytes();
+  let bytes = before;
+  for (const [i, entries] of phases.entries()) {
+    if (i > 0) await reload({ data: bytes, filename: currentName ?? "document.pdf" }, { dirty: true });
+    for (const [key, value] of entries) doc().annotationStorage.setValue(key, value);
+    bytes = await doc().saveDocument();
+  }
+  await commit(before, bytes, message);
+}
+
+// pdf-lib cannot write encrypted files, and fills only the AcroForm fields of
+// a form that also carries XFA data, which Adobe would then show empty.
+async function fillsInViewer() {
+  const { info } = await doc().getMetadata();
+  return !!(info?.IsXFAPresent || info?.EncryptFilterName);
+}
+
+function currentXfaFields() {
+  const storage = doc().annotationStorage;
+  return xfaFields(doc().allXfaHtml, (key) => storage.getRawValue(key)?.value);
+}
+
+async function allWidgets() {
+  const out = [];
+  for (let n = 1; n <= app.pagesCount; n++) {
+    for (const a of await (await doc().getPage(n)).getAnnotations()) {
+      if (a.subtype === "Widget" && a.fieldName) out.push({ ...a, page: n });
+    }
+  }
+  return out;
 }
 
 // ---------- open / save plumbing ----------
@@ -565,6 +610,51 @@ async function renderPng(n, { scale = 1.5, region = null, maxSide = 2400 } = {})
   return { data, width: out.width, height: out.height, scale, page_size: { width: base.width, height: base.height } };
 }
 
+const until = async (test, ms = 5000) => {
+  for (const end = Date.now() + ms; !test(); await new Promise((r) => setTimeout(r, 50))) {
+    if (Date.now() > end) throw new Error("Timed out waiting for the page to render");
+  }
+};
+const RENDERING_FINISHED = 3; // pdf.js RenderingStates.FINISHED
+
+// A pure XFA page is HTML that pdf.js lays out in the viewer, not canvas
+// content: it is photographed as displayed, at a zoom where the area fits in
+// the window, then the user's zoom and scroll position are put back.
+async function renderXfaPng(n, { scale = 1.5, region = null } = {}) {
+  const base = viewportOf(await doc().getPage(n));
+  const area = region ?? { x: 0, y: 0, width: base.width, height: base.height };
+  const viewer = app.pdfViewer, box = viewer.container;
+  const saved = { scale: viewer.currentScaleValue, top: box.scrollTop, left: box.scrollLeft };
+  const fit = Math.min((box.clientWidth - 16) / area.width, (box.clientHeight - 16) / area.height);
+  const zoom = Math.min(scale / (window.devicePixelRatio || 1), fit);
+  // Top-left of the area on screen: the page box starts inside its border.
+  const origin = (view) => {
+    const r = view.div.getBoundingClientRect();
+    return { x: r.left + view.div.clientLeft + area.x * zoom, y: r.top + view.div.clientTop + area.y * zoom };
+  };
+  try {
+    // `zoom` is CSS pixels per point; the viewer's 100% is 96/72 of them.
+    viewer.currentScaleValue = String(zoom / PixelsPerInch.PDF_TO_CSS_UNITS);
+    const view = viewer.getPageView(n - 1);
+    const at = origin(view), frame = box.getBoundingClientRect();
+    box.scrollTop += at.y - frame.top - 8;
+    box.scrollLeft += at.x - frame.left - 8;
+    await until(() => view.renderingState === RENDERING_FINISHED && view.xfaLayer?.div);
+    document.getElementById("pdfstarToast")?.classList.remove("visible");
+    // capturePage takes the last frame the compositor drew, which can still
+    // be the old zoom a few frames after the layout has changed.
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await new Promise((r) => setTimeout(r, 250));
+    const { x, y } = origin(view);
+    const shot = await api.capture({ x: Math.round(x), y: Math.round(y), width: Math.round(area.width * zoom), height: Math.round(area.height * zoom) });
+    return { ...shot, scale: Math.round((shot.width / area.width) * 1000) / 1000, page_size: { width: base.width, height: base.height } };
+  } finally {
+    viewer.currentScaleValue = saved.scale;
+    box.scrollTop = saved.top;
+    box.scrollLeft = saved.left;
+  }
+}
+
 // What a redaction did, in view coordinates.
 async function redactionReport(results, matches = []) {
   const out = [];
@@ -643,6 +733,8 @@ const handlers = {
       unsaved_changes: app._hasChanges(),
       selection: sel,
       has_form: !!(info?.IsAcroFormPresent || info?.IsXFAPresent),
+      // "dynamic": laid out from XFA alone; "static": XFA over AcroForm fields.
+      xfa: pdf.isPureXfa ? "dynamic" : info?.IsXFAPresent ? "static" : null,
     };
   },
 
@@ -669,7 +761,8 @@ const handlers = {
   },
 
   async render_page({ page, scale, region }) {
-    return renderPng(requirePage(page ?? app.page), { scale, region });
+    const n = requirePage(page ?? app.page);
+    return doc().isPureXfa ? renderXfaPng(n, { scale, region }) : renderPng(n, { scale, region });
   },
 
   async get_outline() {
@@ -714,31 +807,32 @@ const handlers = {
   },
 
   // Built from widget annotations: pdf.js's getFieldObjects() misses fields
-  // in some files (e.g. ones written by pdf-lib).
+  // in some files (e.g. ones written by pdf-lib). A pure XFA form has no
+  // widgets: its fields come from the layout pdf.js made of it.
   async get_form_fields() {
+    if (doc().isPureXfa) return currentXfaFields().map(describeXfaField);
     const storage = doc().annotationStorage;
     const fields = new Map();
-    for (let n = 1; n <= app.pagesCount; n++) {
-      for (const a of await (await doc().getPage(n)).getAnnotations()) {
-        if (a.subtype !== "Widget" || !a.fieldName || a.pushButton) continue;
-        const live = storage.getRawValue(a.id)?.value;
-        const type = a.fieldType === "Tx" ? "text"
-          : a.fieldType === "Ch" ? (a.combo ? "dropdown" : "list")
-          : a.fieldType === "Sig" ? "signature"
-          : a.radioButton ? "radio" : "checkbox";
-        const field = fields.get(a.fieldName) ?? { name: a.fieldName, type, value: null, page: n, read_only: !!a.readOnly };
-        if (type === "radio") {
-          field.options = [...(field.options ?? []), a.buttonValue];
-          const on = live ?? a.fieldValue === a.buttonValue;
-          if (on === true || (typeof on === "string" && on === a.buttonValue)) field.value = a.buttonValue;
-        } else if (type === "checkbox") {
-          field.value = live ?? (a.fieldValue != null && a.fieldValue !== "Off");
-        } else {
-          field.value = live ?? a.fieldValue ?? null;
-          if (a.options) field.options = a.options.map((o) => o.exportValue ?? o.displayValue);
-        }
-        fields.set(a.fieldName, field);
+    for (const a of await allWidgets()) {
+      if (a.pushButton) continue;
+      const live = storage.getRawValue(a.id)?.value;
+      const type = a.fieldType === "Tx" ? "text"
+        : a.fieldType === "Ch" ? (a.combo ? "dropdown" : "list")
+        : a.fieldType === "Sig" ? "signature"
+        : a.radioButton ? "radio" : "checkbox";
+      const field = fields.get(a.fieldName) ?? { name: a.fieldName, type, value: null, page: a.page, read_only: !!a.readOnly };
+      if (a.alternativeText && !field.label && type !== "radio") field.label = a.alternativeText;
+      if (type === "radio") {
+        field.options = [...(field.options ?? []), a.buttonValue];
+        const on = live ?? a.fieldValue === a.buttonValue;
+        if (on === true || (typeof on === "string" && on === a.buttonValue)) field.value = a.buttonValue;
+      } else if (type === "checkbox") {
+        field.value = live ?? (a.fieldValue != null && a.fieldValue !== "Off");
+      } else {
+        field.value = live ?? a.fieldValue ?? null;
+        if (a.options) field.options = a.options.map((o) => o.exportValue ?? o.displayValue);
       }
+      fields.set(a.fieldName, field);
     }
     return [...fields.values()];
   },
@@ -857,6 +951,14 @@ const handlers = {
   },
 
   async fill_form({ values, flatten = false }) {
+    if (doc().isPureXfa || (await fillsInViewer())) {
+      if (flatten) throw new Error("flatten is not available for XFA or encrypted forms");
+      const phases = doc().isPureXfa
+        ? [xfaStorageValues(currentXfaFields(), values).map(([key, value]) => [key, { value }])]
+        : acroStorageValues(await allWidgets(), values);
+      await fillThroughViewer(phases, tr("edit.fillForm"));
+      return { filled: Object.keys(values) };
+    }
     const [res] = await edit([{ op: "fill_form", values, flatten }], tr("edit.fillForm"));
     return res;
   },
